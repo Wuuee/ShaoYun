@@ -23,7 +23,7 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 - 原生 WebView 壳（`MainActivity`）加载 `app/src/main/assets/www/` 下的 Web 三件套；改 Web 文件后需重新拷贝到 assets/www。
 - 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（30 分钟系统刷新 + ⟳ 手动刷新）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
 - 无第三方依赖（org.json + HttpURLConnection + WebView 纯框架），minSdk 26，compileSdk 34，AGP 8.5.2 + Gradle 8.7 + JDK 17。
-- 小组件地理编码只用 open-meteo（Web 端的 Nominatim 限速逻辑未移植）；中文小城市可能解析不到。
+- 小组件地理编码：中文输入先走 Nominatim（`lookupMainlandCity`，带 ~1050ms 限速，与 Web 端对应），失败回落 open-meteo；英文输入直接走 open-meteo。无本地缓存。
 - 构建：`.github/workflows/android.yml`（GitHub Actions 产 debug APK artifact）；本地需 Android Studio/SDK。
 
 ## Runtime data & APIs

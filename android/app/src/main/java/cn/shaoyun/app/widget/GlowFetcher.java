@@ -20,6 +20,9 @@ public final class GlowFetcher {
     private static final String HOURLY_FIELDS = "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,"
             + "relative_humidity_2m,visibility,precipitation_probability,precipitation,weathercode";
 
+    /** Nominatim 请求节流，与 Web 端 app.js 的 lastOsmRequestAt 一致：每 ~1050ms 最多一次。 */
+    private static volatile long lastOsmRequestAt = 0L;
+
     public static final class DayResult {
         public int score;
         public int agreement;
@@ -151,6 +154,11 @@ public final class GlowFetcher {
 
     private static double[] geocode(String city) throws Exception {
         boolean chinese = city.matches(".*[一-鿿].*");
+        if (chinese) {
+            try {
+                return lookupMainlandCity(city);
+            } catch (Exception ignored) { /* 中文输入优先走 Nominatim，失败再回落 open-meteo。 */ }
+        }
         String url = "https://geocoding-api.open-meteo.com/v1/search?name="
                 + URLEncoder.encode(city, "UTF-8") + "&count=1&language=zh&format=json"
                 + (chinese ? "&countryCode=CN" : "");
@@ -160,12 +168,53 @@ public final class GlowFetcher {
         return new double[] {place.getDouble("latitude"), place.getDouble("longitude")};
     }
 
+    /** Nominatim 地理编码（对应 Web 端 lookupMainlandCity）：国内县级/地级市解析更准。 */
+    private static double[] lookupMainlandCity(String city) throws Exception {
+        // 与 app.js 一致：以「市」结尾的原样加「, 中国」，否则补「市」再查。
+        String mainlandQuery = city.endsWith("市") ? city + ", 中国" : city + "市, 中国";
+        String url = "https://nominatim.openstreetmap.org/search?q="
+                + URLEncoder.encode(mainlandQuery, "UTF-8")
+                + "&format=jsonv2&limit=8&addressdetails=1&accept_language=zh&countrycodes=cn";
+        // 限速 ~1050ms，避免触发 Nominatim 使用政策。
+        synchronized (GlowFetcher.class) {
+            long delay = Math.max(0L, 1050L - (System.currentTimeMillis() - lastOsmRequestAt));
+            if (delay > 0) Thread.sleep(delay);
+            lastOsmRequestAt = System.currentTimeMillis();
+        }
+        JSONArray results = getJsonArray(url);
+        if (results == null || results.length() == 0) throw new Exception("没有找到这座城市");
+        JSONObject cityPlace = null;
+        JSONObject boundary = null;
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject r = results.getJSONObject(i);
+            String type = r.optString("type", "");
+            String category = r.optString("category", "");
+            if (type.equals("city") || type.equals("town") || type.equals("municipality") || category.equals("place")) {
+                cityPlace = r;
+                break;
+            }
+            if (boundary == null && category.equals("boundary") && type.equals("administrative")) boundary = r;
+        }
+        JSONObject chosen = cityPlace != null ? cityPlace : boundary;
+        if (chosen == null) throw new Exception("没有找到这座城市");
+        // Nominatim 的 lat/lon 是字符串字段
+        return new double[] {Double.parseDouble(chosen.getString("lat")), Double.parseDouble(chosen.getString("lon"))};
+    }
+
     private static String modelUrl(String model, double[] latLon) {
         return "https://api.open-meteo.com/v1/" + model + "?latitude=" + latLon[0] + "&longitude=" + latLon[1]
                 + "&hourly=" + HOURLY_FIELDS + "&daily=sunrise,sunset&forecast_days=3&timezone=auto";
     }
 
     private static JSONObject getJson(String url) throws Exception {
+        return new JSONObject(fetchBody(url));
+    }
+
+    private static JSONArray getJsonArray(String url) throws Exception {
+        return new JSONArray(fetchBody(url));
+    }
+
+    private static String fetchBody(String url) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(15000);
@@ -178,7 +227,7 @@ public final class GlowFetcher {
         } finally {
             connection.disconnect();
         }
-        return new JSONObject(body.toString());
+        return body.toString();
     }
 
     private static double valueAt(JSONObject hourly, String key, int index) {
