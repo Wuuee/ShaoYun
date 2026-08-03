@@ -228,7 +228,12 @@ async function lookupNominatim(query, baseUrl, cacheKey, geoSource) {
   const results = response.ok ? await response.json() : [];
   const city = results.find(result => ['city', 'town', 'municipality'].includes(result.type) || result.category === 'place') || results.find(result => result.category === 'boundary' && result.type === 'administrative');
   if (!city) return null;
-  const place = { name: city.name, latitude: Number(city.lat), longitude: Number(city.lon), timezone: 'auto', geoSource };
+  // 镜像地球不返回顶层 name 字段，需从 address/display_name 推导城市名
+  const address = city.address || {};
+  const cityName = city.name
+    || address.city || address.county || address.town || address.state_district  || address.state
+    || String(city.display_name || '').split(',')[0] || query;
+  const place = { name: cityName, latitude: Number(city.lat), longitude: Number(city.lon), timezone: 'auto', geoSource };
   try { localStorage.setItem(cacheKey, JSON.stringify(place)); } catch (_) { /* Caching is optional. */ }
   return place;
 }
