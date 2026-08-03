@@ -156,11 +156,14 @@ public final class GlowFetcher {
         boolean chinese = city.matches(".*[一-鿿].*");
         if (chinese) {
             try {
+                return lookupMirrorGeo(city);
+            } catch (Exception ignored) { /* 中文输入优先走镜像地球，失败再回落官方 Nominatim。 */ }
+            try {
                 return lookupMainlandCity(city);
-            } catch (Exception ignored) { /* 中文输入优先走 Nominatim，失败再回落 Photon。 */ }
+            } catch (Exception ignored) { /* 再回落 Photon。 */ }
             try {
                 return lookupPhoton(city);
-            } catch (Exception ignored) { /* 再回落 open-meteo。 */ }
+            } catch (Exception ignored) { /* 最后回落 open-meteo。 */ }
         }
         String url = "https://geocoding-api.open-meteo.com/v1/search?name="
                 + URLEncoder.encode(city, "UTF-8") + "&count=1&language=zh&format=json"
@@ -171,12 +174,20 @@ public final class GlowFetcher {
         return new double[] {place.getDouble("latitude"), place.getDouble("longitude")};
     }
 
-    /** Nominatim 地理编码（对应 Web 端 lookupMainlandCity）：国内县级/地级市解析更准。 */
+    /** 镜像地球（OSM/Nominatim 数据，国内可达、免 key）：国内用户首选。对应 Web 端 lookupMirrorGeo。 */
+    private static double[] lookupMirrorGeo(String city) throws Exception {
+        return lookupNominatim(city, "https://api.mirror-earth.com/nominatim/search");
+    }
+
+    /** 官方 Nominatim 后备。对应 Web 端 lookupMainlandCity。 */
     private static double[] lookupMainlandCity(String city) throws Exception {
-        // 与 app.js 一致：以「市」结尾的原样加「, 中国」，否则补「市」再查。
+        return lookupNominatim(city, "https://nominatim.openstreetmap.org/search");
+    }
+
+    /** Nominatim 兼容端点地理编码（与 app.js 对应）：以「市」结尾的原样加「, 中国」，否则补「市」再查。 */
+    private static double[] lookupNominatim(String city, String baseUrl) throws Exception {
         String mainlandQuery = city.endsWith("市") ? city + ", 中国" : city + "市, 中国";
-        String url = "https://nominatim.openstreetmap.org/search?q="
-                + URLEncoder.encode(mainlandQuery, "UTF-8")
+        String url = baseUrl + "?q=" + URLEncoder.encode(mainlandQuery, "UTF-8")
                 + "&format=jsonv2&limit=8&addressdetails=1&accept_language=zh&countrycodes=cn";
         // 限速 ~1050ms，避免触发 Nominatim 使用政策。
         synchronized (GlowFetcher.class) {

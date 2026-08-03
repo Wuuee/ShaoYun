@@ -215,22 +215,32 @@ function renderLoading() {
 }
 
 /* ---------- 六、取数 ---------- */
-async function lookupMainlandCity(query) {
-  const cacheKey = `shaoyun-city-v1:${query}`;
+/** 从 Nominatim 兼容端点解析国内城市（镜像地球优先，官方作后备）。 */
+async function lookupNominatim(query, baseUrl, cacheKey, geoSource) {
   try { const cached = JSON.parse(localStorage.getItem(cacheKey)); if (cached?.name && Number.isFinite(cached.latitude) && Number.isFinite(cached.longitude)) return cached; } catch (_) { /* Storage may be unavailable. */ }
   const delay = Math.max(0, 1050 - (Date.now() - lastOsmRequestAt));
   if (delay) await pause(delay);
   const mainlandQuery = query.endsWith('市') ? `${query}, 中国` : `${query}市, 中国`;
-  const mainlandUrl = new URL('https://nominatim.openstreetmap.org/search');
+  const mainlandUrl = new URL(baseUrl);
   mainlandUrl.search = new URLSearchParams({ q: mainlandQuery, format: 'jsonv2', limit: '8', addressdetails: '1', accept_language: 'zh', countrycodes: 'cn' });
   lastOsmRequestAt = Date.now();
   const response = await fetch(mainlandUrl);
   const results = response.ok ? await response.json() : [];
   const city = results.find(result => ['city', 'town', 'municipality'].includes(result.type) || result.category === 'place') || results.find(result => result.category === 'boundary' && result.type === 'administrative');
   if (!city) return null;
-  const place = { name: city.name, latitude: Number(city.lat), longitude: Number(city.lon), timezone: 'auto', geoSource: 'OpenStreetMap' };
+  const place = { name: city.name, latitude: Number(city.lat), longitude: Number(city.lon), timezone: 'auto', geoSource };
   try { localStorage.setItem(cacheKey, JSON.stringify(place)); } catch (_) { /* Caching is optional. */ }
   return place;
+}
+
+/** 镜像地球（OSM/Nominatim 数据，国内可达、免 key）：国内用户首选。 */
+async function lookupMirrorGeo(query) {
+  return lookupNominatim(query, 'https://api.mirror-earth.com/nominatim/search', `shaoyun-city-v1:${query}`, 'MirrorGeo');
+}
+
+/** 官方 Nominatim 后备。 */
+async function lookupMainlandCity(query) {
+  return lookupNominatim(query, 'https://nominatim.openstreetmap.org/search', `shaoyun-city-v1:${query}`, 'OpenStreetMap');
 }
 
 /** Photon 兜底（OSM 同源数据，国内可达）：Nominatim 连不上时用来解析县级城市。 */
@@ -253,6 +263,7 @@ async function lookupPhoton(query) {
 async function lookupCity(query) {
   const chineseInput = /[一-鿿]/.test(query);
   if (chineseInput) {
+    try { const mirrorCity = await lookupMirrorGeo(query); if (mirrorCity) return mirrorCity; } catch (_) { /* Use backup provider below. */ }
     try { const mainlandCity = await lookupMainlandCity(query); if (mainlandCity) return mainlandCity; } catch (_) { /* Use backup provider below. */ }
     try { const photonCity = await lookupPhoton(query); if (photonCity) return photonCity; } catch (_) { /* Use backup provider below. */ }
   }

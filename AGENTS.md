@@ -23,14 +23,15 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 - 原生 WebView 壳（`MainActivity`）加载 `app/src/main/assets/www/` 下的 Web 三件套；改 Web 文件后需重新拷贝到 assets/www。
 - 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（30 分钟系统刷新 + ⟳ 手动刷新）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
 - 无第三方依赖（org.json + HttpURLConnection + WebView 纯框架），minSdk 26，compileSdk 34，AGP 8.5.2 + Gradle 8.7 + JDK 17。
-- 小组件地理编码：中文输入先走 Nominatim（`lookupMainlandCity`，带 ~1050ms 限速，与 Web 端对应），失败回落 open-meteo；英文输入直接走 open-meteo。无本地缓存。
+- 小组件地理编码：中文输入走镜像地球（`lookupMirrorGeo`）→ 官方 Nominatim（`lookupMainlandCity`）→ Photon（`lookupPhoton`）→ open-meteo，与 Web 端 chain 一致，共享 ~1050ms 限速；英文输入直接走 open-meteo。无本地缓存。
 - 构建：`.github/workflows/android.yml`（GitHub Actions 产 debug APK artifact）；本地需 Android Studio/SDK。
 
 ## Runtime data & APIs
 
 - Live data only — there is no demo/fallback data; a network failure renders an error message.
-- Data sources: open-meteo `ecmwf`, `gfs`, `air-quality`, plus Nominatim geocoding for Chinese mainland cities.
-- Nominatim is **rate-limited in code** to ~1 request per 1050 ms (`lastOsmRequestAt`); preserve this throttle if touching `lookupMainlandCity`.
-- Chinese input tries Nominatim first (mainland `市, 中国` query, `countrycodes=cn`), falls back to open-meteo geocoding.
+- Data sources: open-meteo `ecmwf`, `gfs`, `air-quality`, plus geocoding for Chinese mainland cities.
+- 中文地理编码链（Web 与 Android 两端一一对应，保持同步）：镜像地球（`api.mirror-earth.com/nominatim/search`，OSM/Nominatim 数据、国内可达、免 key，首选）→ 官方 Nominatim → Photon（`photon.komoot.io`）→ open-meteo geocoding。英文输入直接走 open-meteo。
+- Nominatim 系端点共享 **rate-limit** 至 ~1 request per 1050 ms（`lastOsmRequestAt`）；`lookupNominatim`/`lookupMirrorGeo`/`lookupMainlandCity` 共用该节流，改动时务必保留。
+- 镜像地球为第三方免费服务（无 SLA），因此保留完整回退链，前序失败依次降级。
 - localStorage keys: `shaoyun-saved-cities` (saved places, max 6), `shaoyun-city-v1:<query>` (geocode cache), and `shaoyun-last-city` (last queried city; used as the reload default via `getLastCity()`).
 - `forecastFields`/`airFields` consts list the hourly fields fetched; the scoring functions read them by name — keep in sync if changed.
