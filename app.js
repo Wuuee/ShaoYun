@@ -233,10 +233,28 @@ async function lookupMainlandCity(query) {
   return place;
 }
 
+/** Photon 兜底（OSM 同源数据，国内可达）：Nominatim 连不上时用来解析县级城市。 */
+async function lookupPhoton(query) {
+  const photonUrl = new URL('https://photon.komoot.io/api/');
+  photonUrl.search = new URLSearchParams({ q: query.endsWith('市') || query.endsWith('县') ? query : `${query}县`, limit: '10' });
+  const response = await fetch(photonUrl);
+  const json = response.ok ? await response.json() : null;
+  if (!json?.features?.length) return null;
+  // 优先行政区（city/county/town），其次任意 place；避开车站等噪声结果
+  const prefer = json.features.find(f => ['city', 'county', 'town', 'municipality'].includes(f.properties.osm_value));
+  const fallback = json.features.find(f => f.properties.osm_value === 'place');
+  const chosen = prefer || fallback;
+  if (!chosen) return null;
+  const [lon, lat] = chosen.geometry.coordinates;
+  const name = chosen.properties.name || query;
+  return { name, latitude: Number(lat), longitude: Number(lon), timezone: 'auto', geoSource: 'Photon' };
+}
+
 async function lookupCity(query) {
   const chineseInput = /[一-鿿]/.test(query);
   if (chineseInput) {
     try { const mainlandCity = await lookupMainlandCity(query); if (mainlandCity) return mainlandCity; } catch (_) { /* Use backup provider below. */ }
+    try { const photonCity = await lookupPhoton(query); if (photonCity) return photonCity; } catch (_) { /* Use backup provider below. */ }
   }
   const primaryUrl = new URL('https://geocoding-api.open-meteo.com/v1/search');
   primaryUrl.search = new URLSearchParams({ name: query, count: '1', language: 'zh', format: 'json', ...(chineseInput ? { countryCode: 'CN' } : {}) });

@@ -157,7 +157,10 @@ public final class GlowFetcher {
         if (chinese) {
             try {
                 return lookupMainlandCity(city);
-            } catch (Exception ignored) { /* 中文输入优先走 Nominatim，失败再回落 open-meteo。 */ }
+            } catch (Exception ignored) { /* 中文输入优先走 Nominatim，失败再回落 Photon。 */ }
+            try {
+                return lookupPhoton(city);
+            } catch (Exception ignored) { /* 再回落 open-meteo。 */ }
         }
         String url = "https://geocoding-api.open-meteo.com/v1/search?name="
                 + URLEncoder.encode(city, "UTF-8") + "&count=1&language=zh&format=json"
@@ -199,6 +202,31 @@ public final class GlowFetcher {
         if (chosen == null) throw new Exception("没有找到这座城市");
         // Nominatim 的 lat/lon 是字符串字段
         return new double[] {Double.parseDouble(chosen.getString("lat")), Double.parseDouble(chosen.getString("lon"))};
+    }
+
+    /** Photon 兜底（OSM 同源数据，国内可达）：Nominatim 连不上时用来解析县级城市。 */
+    private static double[] lookupPhoton(String city) throws Exception {
+        // 与 app.js 对应：以「市/县」结尾的原样查，否则补「县」再查。
+        String q = (city.endsWith("市") || city.endsWith("县")) ? city : city + "县";
+        String url = "https://photon.komoot.io/api/?q=" + URLEncoder.encode(q, "UTF-8") + "&limit=10";
+        JSONObject root = getJson(url);
+        JSONArray features = root.optJSONArray("features");
+        if (features == null || features.length() == 0) throw new Exception("没有找到这座城市");
+        // 优先行政区（city/county/town），其次任意 place；避开车站等噪声结果
+        JSONObject chosen = null;
+        for (int i = 0; i < features.length(); i++) {
+            JSONObject props = features.getJSONObject(i).optJSONObject("properties");
+            if (props == null) continue;
+            String osmValue = props.optString("osm_value", "");
+            if (osmValue.equals("city") || osmValue.equals("county") || osmValue.equals("town") || osmValue.equals("municipality")) {
+                chosen = features.getJSONObject(i);
+                break;
+            }
+            if (chosen == null && osmValue.equals("place")) chosen = features.getJSONObject(i);
+        }
+        if (chosen == null) throw new Exception("没有找到这座城市");
+        JSONArray coordinates = chosen.getJSONObject("geometry").getJSONArray("coordinates");
+        return new double[] {coordinates.getDouble(1), coordinates.getDouble(0)};
     }
 
     private static String modelUrl(String model, double[] latLon) {
