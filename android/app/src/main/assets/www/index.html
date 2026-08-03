@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f6f1e7" />
+    <title>烧云 · 晚霞预报</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="page" id="top">
+
+      <header class="masthead">
+        <a class="brand" href="#top" aria-label="烧云首页">
+          <span class="brand-seal">烧</span>
+          <span class="brand-name">烧云<small>SKY ALMANAC · 晚霞预报</small></span>
+        </a>
+        <nav class="mastnav" aria-label="页面版块导航">
+          <a href="#forecast" data-nav="forecast">预报</a>
+          <a href="#detail" data-nav="detail">研判</a>
+          <a href="#guide" data-nav="guide">原理</a>
+        </nav>
+        <div class="mast-tools">
+          <div class="mode-tabs" role="group" aria-label="选择预测时段">
+            <button class="mode-tab" type="button" data-mode="sunrise" aria-pressed="false">日出</button>
+            <button class="mode-tab active" type="button" data-mode="sunset" aria-pressed="true">日落</button>
+          </div>
+          <button class="night-toggle" id="dayNight" type="button" aria-label="切换昼夜模式" aria-pressed="false">夜</button>
+        </div>
+      </header>
+
+      <section class="hero">
+        <p class="hero-kicker reveal"><span class="kicker-dot"></span><span id="reportDate">08.03</span> 期 · <span id="locationLabel">上海</span> · <span id="updateStatus">正在读取预报…</span></p>
+        <h1 class="reveal">今天，天会<em>烧</em>起来吗？</h1>
+        <p class="hero-sub reveal">云层高度、云量分布、空气通透度与日落角度 —— 四个信号、两套模型，汇成一份属于 <b id="cityInline">上海</b> 的霞光预报。</p>
+        <form class="hero-search reveal" id="cityForm">
+          <label class="sr-only" for="cityInput">输入城市</label>
+          <input id="cityInput" autocomplete="off" placeholder="输入城市，如 杭州" value="上海" />
+          <button type="submit">查询 <span>→</span></button>
+        </form>
+        <div class="hero-places reveal">
+          <span class="places-label">常去</span>
+          <div class="places" id="savedPlaces"></div>
+          <button class="place-action" id="savePlace" type="button">＋ 存下这座城</button>
+          <button class="place-action dim" id="randomCity" type="button">掷一座城 ⤾</button>
+        </div>
+      </section>
+
+      <section class="forecast" id="forecast">
+        <div class="section-head reveal">
+          <span class="sec-no">壹</span>
+          <h2><span id="cityHeading">上海</span> · 三日<span id="periodHeading">黄昏</span>预报</h2>
+          <p class="sec-note" id="sourceStatus">正在连接气象与大气成分预报服务。</p>
+        </div>
+        <div class="forecast-strip" id="forecastGrid"></div>
+      </section>
+
+      <section class="detail" id="detail">
+        <div class="section-head reveal">
+          <span class="sec-no">贰</span>
+          <h2>今日研判</h2>
+        </div>
+        <div class="detail-grid">
+          <article class="verdict reveal">
+            <p class="block-label" id="adviceLabel">傍晚建议</p>
+            <h3 id="recommendationTitle">正在研判…</h3>
+            <p class="verdict-text" id="recommendationText">预报数据读取中。</p>
+            <div class="window">
+              <div class="window-times"><span id="windowStart">--:--</span><b id="sceneTime">--:--</b><span id="windowEnd">--:--</span></div>
+              <div class="window-rule"><i></i></div>
+              <div class="window-phases"><span id="phaseOne">开始上色</span><span id="phaseTwo"><span id="sceneLabel">日落</span></span><span id="phaseThree">余晖</span></div>
+            </div>
+          </article>
+          <article class="metrics-card reveal">
+            <p class="block-label">天空条件<span class="pulse" aria-hidden="true"></span></p>
+            <div class="metrics" id="metrics"></div>
+            <p class="metrics-foot" id="metricFoot">依据逐小时云量、分层云、湿度、能见度、降水概率与气溶胶条件综合计算。</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="guide" id="guide">
+        <div class="section-head reveal">
+          <span class="sec-no">叁</span>
+          <h2>我们在看天空的四个信号</h2>
+          <p class="sec-note">火烧云不是运气。以双模型共识降低误报，分歧越大，结论越保守。</p>
+        </div>
+        <div class="signal-grid">
+          <article class="reveal"><p class="signal-tag">甲 · 色彩载体</p><h3>云层高度</h3><p>中高云像一块幕布，把落日的光接住，再染成颜色。</p></article>
+          <article class="reveal"><p class="signal-tag">乙 · 遮挡判断</p><h3>云量分布</h3><p>有云，但不遮住地平线，才给阳光留下穿透的缝隙。</p></article>
+          <article class="reveal"><p class="signal-tag">丙 · 出片质量</p><h3>空气通透度</h3><p>干净的空气能让暖色走得更远，也让颜色更清澈。</p></article>
+          <article class="reveal"><p class="signal-tag">丁 · 时间窗口</p><h3>日落角度</h3><p>季节与地形决定了光从哪边来、会在你眼前停留多久。</p></article>
+        </div>
+      </section>
+
+      <footer>
+        <a class="brand" href="#top" aria-label="回到顶部"><span class="brand-seal small">烧</span><span class="brand-name">烧云</span></a>
+        <p>为每一片晚霞留一盏灯。</p>
+        <p class="foot-note">概念原型 · 预测结果仅作观赏参考</p>
+      </footer>
+
+    </main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,36 @@
+# AGENTS.md
+
+Vanilla static site (no build system): `index.html` + `app.js` + `styles.css`（仅此三个文件）。No package.json, no tests, no linter. To preview, serve the directory statically (e.g. `python -m http.server`); the page fetches external APIs at runtime.
+
+## Language
+
+All UI text and code comments are Simplified Chinese. Keep new strings/comments in Chinese.
+
+## CSS
+
+`styles.css` is the only stylesheet — an editorial "天空历 / sky almanac" design system: warm paper background (`--paper`), ink text (`--ink`), vermillion accent (`--red`), hairline rules (`--line`/`--line-strong`), and three type families (`--serif` Noto Serif SC for display, `--sans` for UI, `--mono` IBM Plex Mono for data). **All colors must use the CSS variables**, because `html.night` overrides every token for the dark "夜" mode (`:root` is the day "昼" palette). Day/night is persisted in localStorage key `shaoyun-theme` (`'day'`/`'night'`) and applied by `applyTheme` in `app.js`. Forecast cells use band classes `score-high`/`score-mid`/`score-low` (set by `scoreBand` in app.js) to color the big serif score. Old files `sunrise.css`/`themes.css` and the glassmorphism theme system were removed in the 2026-08-03 redesign — do not reintroduce them.
+
+## app.js domain logic (the non-obvious part)
+
+- `assessPoint` scores one hour from cloud cover (mid clouds weighted 0.7 vs high 0.3, optimum ~46% effective; low cloud penalized above 40%, clear sky and pure-cirrus penalized), visibility, precipitation probability + actual precipitation, humidity, and air (AOD or PM2.5). It **hard-caps the score at 42** when the hour actually has rain/fog/thunder (`blockingWeathercode` or rain > 0.2 mm) to prevent false positives.
+- `assessWindow` combines the target event hour ± 1h with weights `[.25, .5, .25]` (event hour dominant; falls back to equal weights near array edges).
+- `combineModels` blends ECMWF + GFS; it **deliberately decays the score as the two models disagree** (`agreement`). The commented rationale in `combineModels` is intentional — don't remove the penalty.
+- `mode` (`'sunset'` default / `'sunrise'`) selects which daily event (`daily.sunrise`/`daily.sunset`) drives the cards.
+- `index` 0–2 = 今天/明天/后天; only first 3 days are rendered.
+
+## Android 打包（android/ 目录）
+
+- 原生 WebView 壳（`MainActivity`）加载 `app/src/main/assets/www/` 下的 Web 三件套；改 Web 文件后需重新拷贝到 assets/www。
+- 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（30 分钟系统刷新 + ⟳ 手动刷新）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
+- 无第三方依赖（org.json + HttpURLConnection + WebView 纯框架），minSdk 26，compileSdk 34，AGP 8.5.2 + Gradle 8.7 + JDK 17。
+- 小组件地理编码只用 open-meteo（Web 端的 Nominatim 限速逻辑未移植）；中文小城市可能解析不到。
+- 构建：`.github/workflows/android.yml`（GitHub Actions 产 debug APK artifact）；本地需 Android Studio/SDK。
+
+## Runtime data & APIs
+
+- Live data only — there is no demo/fallback data; a network failure renders an error message.
+- Data sources: open-meteo `ecmwf`, `gfs`, `air-quality`, plus Nominatim geocoding for Chinese mainland cities.
+- Nominatim is **rate-limited in code** to ~1 request per 1050 ms (`lastOsmRequestAt`); preserve this throttle if touching `lookupMainlandCity`.
+- Chinese input tries Nominatim first (mainland `市, 中国` query, `countrycodes=cn`), falls back to open-meteo geocoding.
+- localStorage keys: `shaoyun-saved-cities` (saved places, max 6), `shaoyun-city-v1:<query>` (geocode cache), and `shaoyun-last-city` (last queried city; used as the reload default via `getLastCity()`).
+- `forecastFields`/`airFields` consts list the hourly fields fetched; the scoring functions read them by name — keep in sync if changed.

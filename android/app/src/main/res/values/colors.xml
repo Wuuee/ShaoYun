@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 与 Web 端「天空历」昼主题一致的纸色系 -->
+<resources>
+    <color name="widget_paper">#F6F1E7</color>
+    <color name="widget_ink">#221B14</color>
+    <color name="widget_muted">#6B5F4E</color>
+    <color name="widget_red">#C23A2A</color>
+    <color name="widget_line">#33221B14</color>
+    <color name="ic_launcher_bg">#C23A2A</color>
+</resources>

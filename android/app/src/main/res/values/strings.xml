@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">烧云</string>
+    <string name="widget_name">烧云 · 霞光预报</string>
+    <string name="widget_desc">今明两天的火烧云双模型共识评分</string>
+</resources>

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:padding="28dp"
+    android:background="@color/widget_paper">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="烧云小组件"
+        android:textColor="@color/widget_ink"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="选择城市与预测时段，小组件每 30 分钟自动刷新。"
+        android:textColor="@color/widget_muted"
+        android:textSize="13sp" />
+
+    <EditText
+        android:id="@+id/cfg_city"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:hint="城市，如 上海"
+        android:inputType="text"
+        android:textColor="@color/widget_ink"
+        android:textColorHint="@color/widget_muted"
+        android:textSize="16sp" />
+
+    <RadioGroup
+        android:id="@+id/cfg_mode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:orientation="horizontal">
+
+        <RadioButton
+            android:id="@+id/cfg_sunset"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="28dp"
+            android:text="日落"
+            android:textColor="@color/widget_ink"
+            android:textSize="15sp" />
+
+        <RadioButton
+            android:id="@+id/cfg_sunrise"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="日出"
+            android:textColor="@color/widget_ink"
+            android:textSize="15sp" />
+    </RadioGroup>
+
+    <Button
+        android:id="@+id/cfg_save"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:text="添加小组件"
+        android:textSize="15sp" />
+</LinearLayout>

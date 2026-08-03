@@ -1,0 +1,22 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'cn.shaoyun.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "cn.shaoyun.app"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+// 纯框架实现（WebView + AppWidget + org.json + HttpURLConnection），无第三方依赖
