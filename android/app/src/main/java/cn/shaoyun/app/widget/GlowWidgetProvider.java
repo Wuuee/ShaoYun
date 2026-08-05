@@ -29,6 +29,7 @@ import cn.shaoyun.app.R;
 public class GlowWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_REFRESH = "cn.shaoyun.app.REFRESH_WIDGET";
+    public static final String ACTION_TOGGLE_MODE = "cn.shaoyun.app.TOGGLE_MODE_WIDGET";
     public static final String PREFS = "glow_widget";
     private static final String TAG = "ShaoyunWidget";
     private static final int COLOR_HIGH = 0xFFC23A2A;
@@ -64,7 +65,23 @@ public class GlowWidgetProvider extends AppWidgetProvider {
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (intent != null && ACTION_REFRESH.equals(intent.getAction())) {
+        if (intent == null) return;
+        if (ACTION_TOGGLE_MODE.equals(intent.getAction())) {
+            try {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                boolean sunrise = !prefs.getBoolean("sunrise", false);
+                prefs.edit().putBoolean("sunrise", sunrise).apply();
+                AppWidgetManager manager = AppWidgetManager.getInstance(context);
+                int[] ids = manager.getAppWidgetIds(new ComponentName(context, GlowWidgetProvider.class));
+                for (int id : ids) {
+                    renderCachedOrLoading(context, manager, id);
+                }
+                final PendingResult pending = goAsync();
+                refreshAll(context, manager, ids, pending::finish);
+            } catch (Exception e) {
+                Log.e(TAG, "切换日出日落失败", e);
+            }
+        } else if (ACTION_REFRESH.equals(intent.getAction())) {
             try {
                 AppWidgetManager manager = AppWidgetManager.getInstance(context);
                 int[] ids = manager.getAppWidgetIds(new ComponentName(context, GlowWidgetProvider.class));
@@ -131,6 +148,13 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         Intent refresh = new Intent(context, GlowWidgetProvider.class).setAction(ACTION_REFRESH);
         views.setOnClickPendingIntent(R.id.w_refresh, PendingIntent.getBroadcast(context, 1, refresh,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        Intent toggle = new Intent(context, GlowWidgetProvider.class).setAction(ACTION_TOGGLE_MODE);
+        views.setOnClickPendingIntent(R.id.w_mode, PendingIntent.getBroadcast(context, 3, toggle,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+    }
+
+    private static void setModeLabel(RemoteViews views, boolean sunrise) {
+        views.setTextViewText(R.id.w_mode, sunrise ? "日出" : "日落");
     }
 
     /** 取数成功后调用：保存缓存并渲染到小组件。 */
@@ -140,6 +164,7 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         RemoteViews views = buildViews(context);
         views.setTextViewText(R.id.w_city, report.city);
         String eventLabel = sunrise ? "日出" : "日落";
+        setModeLabel(views, sunrise);
         fillDay(views, R.id.w_day0, R.id.w_score0, R.id.w_verdict0, "今天", eventLabel, report.today);
         fillDay(views, R.id.w_day1, R.id.w_score1, R.id.w_verdict1, "明天", eventLabel, report.tomorrow);
         String now = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
@@ -158,6 +183,7 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         }
         RemoteViews views = buildViews(context);
         String eventLabel = sunrise ? "日出" : "日落";
+        setModeLabel(views, sunrise);
         views.setTextViewText(R.id.w_city, city);
         views.setTextViewText(R.id.w_day0, eventLabel);
         views.setTextViewText(R.id.w_score0, "—");
@@ -180,6 +206,7 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         }
         RemoteViews views = buildViews(context);
         views.setTextViewText(R.id.w_city, city);
+        setModeLabel(views, sunrise);
         views.setTextViewText(R.id.w_updated, "读取中…");
         attachClickHandlers(context, views);
         manager.updateAppWidget(widgetId, views);
@@ -208,6 +235,7 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.w_city, report.city);
         boolean sunrise = prefs.getBoolean("cache_sunrise", false);
         String eventLabel = sunrise ? "日出" : "日落";
+        setModeLabel(views, sunrise);
         fillDay(views, R.id.w_day0, R.id.w_score0, R.id.w_verdict0, "今天", eventLabel, report.today);
         fillDay(views, R.id.w_day1, R.id.w_score1, R.id.w_verdict1, "明天", eventLabel, report.tomorrow);
         long updatedAt = prefs.getLong("cache_updated_at", 0L);

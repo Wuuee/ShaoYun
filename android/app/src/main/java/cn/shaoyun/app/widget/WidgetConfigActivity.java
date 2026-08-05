@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.RadioGroup;
 import android.widget.Toast;
 
 import cn.shaoyun.app.R;
@@ -18,7 +19,6 @@ import cn.shaoyun.app.R;
 public class WidgetConfigActivity extends Activity {
 
     private int widgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private boolean sunriseMode;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -34,15 +34,9 @@ public class WidgetConfigActivity extends Activity {
 
         SharedPreferences prefs = getSharedPreferences(GlowWidgetProvider.PREFS, MODE_PRIVATE);
         EditText cityInput = findViewById(R.id.cfg_city);
+        RadioGroup modeGroup = findViewById(R.id.cfg_mode);
         cityInput.setText(prefs.getString("city", "上海"));
-        sunriseMode = prefs.getBoolean("sunrise", false);
-
-        Button modeToggle = findViewById(R.id.cfg_mode_toggle);
-        updateModeToggle(modeToggle);
-        modeToggle.setOnClickListener(v -> {
-            sunriseMode = !sunriseMode;
-            updateModeToggle(modeToggle);
-        });
+        modeGroup.check(prefs.getBoolean("sunrise", false) ? R.id.cfg_sunrise : R.id.cfg_sunset);
 
         Button save = findViewById(R.id.cfg_save);
         save.setOnClickListener(v -> {
@@ -50,16 +44,12 @@ public class WidgetConfigActivity extends Activity {
             if (city.isEmpty()) city = "上海";
             prefs.edit()
                     .putString("city", city)
-                    .putBoolean("sunrise", sunriseMode)
+                    .putBoolean("sunrise", modeGroup.getCheckedRadioButtonId() == R.id.cfg_sunrise)
                     .apply();
             Toast.makeText(this, "已保存，正在读取预报…", Toast.LENGTH_SHORT).show();
             GlowWidgetProvider.refreshWidget(this, AppWidgetManager.getInstance(this), widgetId, null);
             setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId));
             finish();
         });
-    }
-
-    private void updateModeToggle(Button modeToggle) {
-        modeToggle.setText(sunriseMode ? "日出（点击切换日落）" : "日落（点击切换日出）");
     }
 }

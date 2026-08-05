@@ -21,7 +21,7 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 ## Android 打包（android/ 目录）
 
 - 原生 WebView 壳（`MainActivity`）加载 `app/src/main/assets/www/` 下的 Web 三件套；改 Web 文件后需重新拷贝到 assets/www。
-- 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（先用缓存/加载态渲染，再后台线程取数回写）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
+- 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（先用缓存/加载态渲染，再后台线程取数回写；右上角「日落/日出」按钮即时切换模式并刷新）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
 - 小组件刷新：AlarmManager 每 30 分钟周期刷新 + ⟳ 手动刷新 + `updatePeriodMillis` 系统广播兜底；取数在后台线程执行，广播侧用 goAsync，任何异常只写日志，不得导致小组件被启动器移除（ColorOS 等系统可能不执行 JobScheduler，勿改回仅靠 JobScheduler）。
 - 小组件缓存：最近一次成功结果写入 SharedPreferences `glow_widget` 的 `cache_*` 键；取数失败或开机初期先展示缓存，避免空白。
 - 无第三方依赖（org.json + HttpURLConnection + WebView 纯框架），minSdk 26，compileSdk 34，AGP 8.5.2 + Gradle 8.7 + JDK 17。

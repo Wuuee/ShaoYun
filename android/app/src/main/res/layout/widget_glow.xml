@@ -25,6 +25,16 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/w_mode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="4dp"
+            android:text="日落"
+            android:textColor="@color/widget_red"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/w_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
