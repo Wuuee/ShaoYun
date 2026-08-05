@@ -143,7 +143,7 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         fillDay(views, R.id.w_day0, R.id.w_score0, R.id.w_verdict0, "今天", eventLabel, report.today);
         fillDay(views, R.id.w_day1, R.id.w_score1, R.id.w_verdict1, "明天", eventLabel, report.tomorrow);
         String now = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
-        views.setTextViewText(R.id.w_updated, "更新于 " + now + " · ECMWF + GFS 共识");
+        views.setTextViewText(R.id.w_updated, "更新于 " + now);
         attachClickHandlers(context, views);
         manager.updateAppWidget(widgetId, views);
     }

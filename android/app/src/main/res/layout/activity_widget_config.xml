@@ -34,30 +34,13 @@
         android:textColorHint="@color/widget_muted"
         android:textSize="16sp" />
 
-    <RadioGroup
-        android:id="@+id/cfg_mode"
+    <Button
+        android:id="@+id/cfg_mode_toggle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
-        android:orientation="horizontal">
-
-        <RadioButton
-            android:id="@+id/cfg_sunset"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="28dp"
-            android:text="日落"
-            android:textColor="@color/widget_ink"
-            android:textSize="15sp" />
-
-        <RadioButton
-            android:id="@+id/cfg_sunrise"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="日出"
-            android:textColor="@color/widget_ink"
-            android:textSize="15sp" />
-    </RadioGroup>
+        android:text="日落（点击切换日出）"
+        android:textSize="15sp" />
 
     <Button
         android:id="@+id/cfg_save"
