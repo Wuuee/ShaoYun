@@ -1,29 +1,30 @@
 package cn.shaoyun.app.widget;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
-import android.app.job.JobInfo;
-import android.app.job.JobScheduler;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.util.Log;
 import android.widget.RemoteViews;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import cn.shaoyun.app.MainActivity;
 import cn.shaoyun.app.R;
 
 /**
  * 4×2 桌面小组件：展示今明两天的霞光共识评分。
- * 取数统一交给 WidgetUpdateJobService（JobScheduler）在后台执行，
- * 广播只负责先渲染缓存并调度任务，避免网络请求占用广播超时窗口。
- * 点击主体打开主 App；点击 ⟳ 立即调度一次刷新。
+ * 渲染先走缓存/加载态，再起后台线程取数回写；
+ * 周期刷新由 AlarmManager（30 分钟）与 glow_widget_info 的 updatePeriodMillis 双保险驱动，
+ * 不依赖厂商对 JobScheduler 的后台限制。点击主体打开主 App；点击 ⟳ 立即刷新。
  */
 public class GlowWidgetProvider extends AppWidgetProvider {
 
@@ -33,16 +34,15 @@ public class GlowWidgetProvider extends AppWidgetProvider {
     private static final int COLOR_HIGH = 0xFFC23A2A;
     private static final int COLOR_MID = 0xFFA8792C;
     private static final int COLOR_LOW = 0xFF6B5F4E;
-    private static final int JOB_PERIODIC = 1001;
-    private static final int JOB_IMMEDIATE = 1002;
     private static final long PERIODIC_MS = 30L * 60L * 1000L;
+    private static final int ALARM_REQUEST_CODE = 2;
 
     @Override
     public void onDisabled(Context context) {
         try {
-            cancelScheduledRefresh(context);
+            cancelPeriodicAlarm(context);
         } catch (Exception e) {
-            Log.e(TAG, "onDisabled 取消刷新任务失败", e);
+            Log.e(TAG, "onDisabled 取消周期闹钟失败", e);
         }
     }
 
@@ -53,6 +53,8 @@ public class GlowWidgetProvider extends AppWidgetProvider {
             for (int id : appWidgetIds) {
                 renderCachedOrLoading(context, manager, id);
             }
+            final PendingResult pending = goAsync();
+            refreshAll(context, manager, appWidgetIds, pending::finish);
             schedulePeriodic(context);
         } catch (Exception e) {
             Log.e(TAG, "onUpdate 渲染/调度失败", e);
@@ -69,27 +71,54 @@ public class GlowWidgetProvider extends AppWidgetProvider {
                 for (int id : ids) {
                     renderCachedOrLoading(context, manager, id);
                 }
-                scheduleImmediate(context);
+                final PendingResult pending = goAsync();
+                refreshAll(context, manager, ids, pending::finish);
             } catch (Exception e) {
-                Log.e(TAG, "手动刷新调度失败", e);
+                Log.e(TAG, "手动刷新失败", e);
             }
         }
     }
 
-    /** 配置页保存后调用：先用缓存/加载态占位，再调度后台取数。 */
+    /** 配置页保存后调用：先用缓存/加载态占位，再后台取数。 */
     public static void refreshWidget(Context context, AppWidgetManager manager, int widgetId, Runnable onDone) {
         try {
             renderCachedOrLoading(context, manager, widgetId);
-            // 延迟 2 秒再启动取数，避免和启动器放置小组件的握手流程抢时间
-            scheduleImmediate(context, 2000L);
+            refreshAll(context, manager, new int[] {widgetId}, onDone);
+            schedulePeriodic(context);
         } catch (Exception e) {
-            Log.e(TAG, "配置页刷新调度失败", e);
-        } finally {
+            Log.e(TAG, "配置页刷新失败", e);
             if (onDone != null) onDone.run();
         }
     }
 
-    /* ---------- 渲染 ---------- */
+    /* ---------- 取数与渲染 ---------- */
+
+    /** 为每个小组件起一个后台线程取数并回写；全部完成后调用 onDone（配合 goAsync）。 */
+    private static void refreshAll(Context context, AppWidgetManager manager, int[] ids, Runnable onDone) {
+        final AtomicInteger remaining = new AtomicInteger(ids.length);
+        for (int id : ids) {
+            new Thread(() -> {
+                try {
+                    fetchAndRender(context, manager, id);
+                } finally {
+                    if (remaining.decrementAndGet() == 0 && onDone != null) onDone.run();
+                }
+            }).start();
+        }
+    }
+
+    private static void fetchAndRender(Context context, AppWidgetManager manager, int widgetId) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String city = prefs.getString("city", "上海");
+        boolean sunrise = prefs.getBoolean("sunrise", false);
+        try {
+            GlowFetcher.Report report = GlowFetcher.fetch(city, sunrise);
+            renderReport(context, manager, widgetId, report, sunrise);
+        } catch (Exception e) {
+            Log.e(TAG, "取数失败：" + city, e);
+            renderFallback(context, manager, widgetId, city, sunrise);
+        }
+    }
 
     private static RemoteViews buildViews(Context context) {
         return new RemoteViews(context.getPackageName(), R.layout.widget_glow);
@@ -104,7 +133,7 @@ public class GlowWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
     }
 
-    /** 后台取数成功后调用：保存缓存并渲染到小组件。 */
+    /** 取数成功后调用：保存缓存并渲染到小组件。 */
     public static void renderReport(Context context, AppWidgetManager manager, int widgetId,
                                     GlowFetcher.Report report, boolean sunrise) {
         saveReport(context, report, sunrise);
@@ -221,47 +250,30 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         return COLOR_LOW;
     }
 
-    /* ---------- 刷新调度 ---------- */
+    /* ---------- 周期刷新调度 ---------- */
 
-    /** 每 30 分钟一次的周期任务：仅在有网络时执行。 */
+    /** 每 30 分钟一次的周期刷新：AlarmManager 触发 ACTION_REFRESH 广播，无需特殊权限。 */
     public static void schedulePeriodic(Context context) {
         try {
-            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            JobInfo job = new JobInfo.Builder(JOB_PERIODIC, new ComponentName(context, WidgetUpdateJobService.class))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setPeriodic(PERIODIC_MS)
-                    .build();
-            if (scheduler.schedule(job) <= 0) Log.w(TAG, "周期刷新任务调度失败");
+            AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            Intent intent = new Intent(context, GlowWidgetProvider.class).setAction(ACTION_REFRESH);
+            PendingIntent pi = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            alarm.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + PERIODIC_MS, PERIODIC_MS, pi);
         } catch (Exception e) {
-            Log.e(TAG, "周期刷新任务调度异常", e);
+            Log.e(TAG, "周期闹钟调度失败", e);
         }
     }
 
-    /** 手动 ⟳ / 保存城市后：调度一次立即可执行的后台刷新。 */
-    public static void scheduleImmediate(Context context) {
-        scheduleImmediate(context, 0L);
-    }
-
-    private static void scheduleImmediate(Context context, long deadlineMs) {
-        try {
-            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            JobInfo job = new JobInfo.Builder(JOB_IMMEDIATE, new ComponentName(context, WidgetUpdateJobService.class))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setOverrideDeadline(deadlineMs)
-                    .build();
-            if (scheduler.schedule(job) <= 0) Log.w(TAG, "立即刷新任务调度失败");
-        } catch (Exception e) {
-            Log.e(TAG, "立即刷新任务调度异常", e);
-        }
-    }
-
-    public static void cancelScheduledRefresh(Context context) {
-        try {
-            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            scheduler.cancel(JOB_PERIODIC);
-            scheduler.cancel(JOB_IMMEDIATE);
-        } catch (Exception e) {
-            Log.e(TAG, "取消刷新任务异常", e);
+    private static void cancelPeriodicAlarm(Context context) {
+        AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        Intent intent = new Intent(context, GlowWidgetProvider.class).setAction(ACTION_REFRESH);
+        PendingIntent pi = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent,
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pi != null) {
+            alarm.cancel(pi);
+            pi.cancel();
         }
     }
 }

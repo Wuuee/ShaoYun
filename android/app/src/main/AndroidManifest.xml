@@ -45,11 +45,6 @@
                 android:resource="@xml/glow_widget_info" />
         </receiver>
 
-        <!-- 小组件后台取数任务：JobScheduler 调度，不受广播约 10 秒超时窗口限制 -->
-        <service
-            android:name=".widget.WidgetUpdateJobService"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
 </manifest>
