@@ -21,9 +21,10 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 ## Android 打包（android/ 目录）
 
 - 原生 WebView 壳（`MainActivity`）加载 `app/src/main/assets/www/` 下的 Web 三件套；改 Web 文件后需重新拷贝到 assets/www。
-- 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（30 分钟系统刷新 + ⟳ 手动刷新）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
+- 4×2 桌面小组件：`widget/GlowFetcher.java`（取数 + 评分，**算法与 app.js 第四部分一一对应，改动必须两端同步**）、`GlowWidgetProvider`（先用缓存/加载态渲染，再调度刷新）、`WidgetUpdateJobService`（JobScheduler 30 分钟周期刷新 + ⟳ 手动刷新，后台取数不受广播超时限制）、`WidgetConfigActivity`（添加时选城市/日出日落，存 SharedPreferences `glow_widget`）。
+- 小组件缓存：最近一次成功结果写入 SharedPreferences `glow_widget` 的 `cache_*` 键；取数失败或开机初期先展示缓存，避免空白。`setPersisted(true)` 依赖 `RECEIVE_BOOT_COMPLETED`，勿删。
 - 无第三方依赖（org.json + HttpURLConnection + WebView 纯框架），minSdk 26，compileSdk 34，AGP 8.5.2 + Gradle 8.7 + JDK 17。
-- 小组件地理编码：中文输入走镜像地球（`lookupMirrorGeo`）→ 官方 Nominatim（`lookupMainlandCity`）→ Photon（`lookupPhoton`）→ open-meteo，与 Web 端 chain 一致，共享 ~1050ms 限速；英文输入直接走 open-meteo。无本地缓存。
+- 小组件地理编码：中文输入走镜像地球（`lookupMirrorGeo`）→ 官方 Nominatim（`lookupMainlandCity`）→ Photon（`lookupPhoton`）→ open-meteo，与 Web 端 chain 一致，共享 ~1050ms 限速；英文输入直接走 open-meteo。地理编码本身不做缓存。
 - 构建：`.github/workflows/android.yml`（GitHub Actions 产 debug APK artifact）；本地需 Android Studio/SDK。
 
 ## Runtime data & APIs

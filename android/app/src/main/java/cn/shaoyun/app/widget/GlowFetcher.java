@@ -1,5 +1,7 @@
 package cn.shaoyun.app.widget;
 
+import android.util.Log;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -9,6 +11,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * 小组件数据层：地理编码 + 双模型取数 + 评分。
@@ -16,6 +21,8 @@ import java.nio.charset.StandardCharsets;
  * 任何权重或阈值调整都必须两端同步（见项目根目录 AGENTS.md）。
  */
 public final class GlowFetcher {
+
+    private static final String TAG = "ShaoyunWidget";
 
     private static final String HOURLY_FIELDS = "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,"
             + "relative_humidity_2m,visibility,precipitation_probability,precipitation,weathercode";
@@ -41,24 +48,34 @@ public final class GlowFetcher {
     /** 拉取某城市今明两天的共识评分。sunrise=true 看日出，否则看日落。 */
     public static Report fetch(String city, boolean sunrise) throws Exception {
         double[] latLon = geocode(city);
-        JSONObject ec = getJson(modelUrl("ecmwf", latLon));
-        JSONObject gfs = getJson(modelUrl("gfs", latLon));
-        JSONObject air = null;
+        ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
-            air = getJson("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + latLon[0]
-                    + "&longitude=" + latLon[1] + "&hourly=pm2_5,aerosol_optical_depth&forecast_days=3&timezone=auto");
-        } catch (Exception ignored) { /* 空气质量为可选数据源 */ }
+            Future<JSONObject> ecFuture = pool.submit(() -> getJson(modelUrl("ecmwf", latLon)));
+            Future<JSONObject> gfsFuture = pool.submit(() -> getJson(modelUrl("gfs", latLon)));
+            Future<JSONObject> airFuture = pool.submit(() -> {
+                try {
+                    return getJson("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + latLon[0]
+                            + "&longitude=" + latLon[1] + "&hourly=pm2_5,aerosol_optical_depth&forecast_days=3&timezone=auto");
+                } catch (Exception ignored) { /* 空气质量为可选数据源 */ }
+                return null;
+            });
+            JSONObject ec = ecFuture.get();
+            JSONObject gfs = gfsFuture.get();
+            JSONObject air = airFuture.get();
 
-        JSONArray events = ec.getJSONObject("daily").getJSONArray(sunrise ? "sunrise" : "sunset");
-        JSONObject ecHourly = ec.getJSONObject("hourly");
-        JSONObject gfsHourly = gfs.getJSONObject("hourly");
-        JSONObject airHourly = air != null ? air.optJSONObject("hourly") : null;
+            JSONArray events = ec.getJSONObject("daily").getJSONArray(sunrise ? "sunrise" : "sunset");
+            JSONObject ecHourly = ec.getJSONObject("hourly");
+            JSONObject gfsHourly = gfs.getJSONObject("hourly");
+            JSONObject airHourly = air != null ? air.optJSONObject("hourly") : null;
 
-        Report report = new Report();
-        report.city = city;
-        fill(report.today, ecHourly, gfsHourly, airHourly, events.getString(0));
-        fill(report.tomorrow, ecHourly, gfsHourly, airHourly, events.getString(Math.min(1, events.length() - 1)));
-        return report;
+            Report report = new Report();
+            report.city = city;
+            fill(report.today, ecHourly, gfsHourly, airHourly, events.getString(0));
+            fill(report.tomorrow, ecHourly, gfsHourly, airHourly, events.getString(Math.min(1, events.length() - 1)));
+            return report;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     /* ---------- 评分（对应 app.js 第四部分） ---------- */
@@ -157,13 +174,19 @@ public final class GlowFetcher {
         if (chinese) {
             try {
                 return lookupMirrorGeo(city);
-            } catch (Exception ignored) { /* 中文输入优先走镜像地球，失败再回落官方 Nominatim。 */ }
+            } catch (Exception e) {
+                Log.w(TAG, "镜像地球地理编码失败，回退官方 Nominatim", e);
+            }
             try {
                 return lookupMainlandCity(city);
-            } catch (Exception ignored) { /* 再回落 Photon。 */ }
+            } catch (Exception e) {
+                Log.w(TAG, "官方 Nominatim 地理编码失败，回退 Photon", e);
+            }
             try {
                 return lookupPhoton(city);
-            } catch (Exception ignored) { /* 最后回落 open-meteo。 */ }
+            } catch (Exception e) {
+                Log.w(TAG, "Photon 地理编码失败，回退 open-meteo", e);
+            }
         }
         String url = "https://geocoding-api.open-meteo.com/v1/search?name="
                 + URLEncoder.encode(city, "UTF-8") + "&count=1&language=zh&format=json"
@@ -255,8 +278,8 @@ public final class GlowFetcher {
 
     private static String fetchBody(String url) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(15000);
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(8000);
         connection.setRequestProperty("User-Agent", "ShaoyunWidget/1.0");
         StringBuilder body = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(
