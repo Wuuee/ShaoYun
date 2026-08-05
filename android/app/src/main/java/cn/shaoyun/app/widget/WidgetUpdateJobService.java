@@ -25,11 +25,19 @@ public class WidgetUpdateJobService extends JobService {
         executor.execute(() -> {
             try {
                 updateAllWidgets();
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 Log.e(TAG, "小组件后台刷新失败", e);
-                renderFallback();
+                try {
+                    renderFallback();
+                } catch (Throwable t) {
+                    Log.e(TAG, "小组件回退渲染失败", t);
+                }
             } finally {
-                jobFinished(params, false);
+                try {
+                    jobFinished(params, false);
+                } catch (Throwable t) {
+                    Log.e(TAG, "jobFinished 调用失败", t);
+                }
             }
         });
         return true;

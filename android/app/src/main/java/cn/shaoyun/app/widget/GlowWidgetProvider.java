@@ -38,42 +38,55 @@ public class GlowWidgetProvider extends AppWidgetProvider {
     private static final long PERIODIC_MS = 30L * 60L * 1000L;
 
     @Override
-    public void onEnabled(Context context) {
-        schedulePeriodic(context);
-    }
-
-    @Override
     public void onDisabled(Context context) {
-        cancelScheduledRefresh(context);
+        try {
+            cancelScheduledRefresh(context);
+        } catch (Exception e) {
+            Log.e(TAG, "onDisabled 取消刷新任务失败", e);
+        }
     }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
-        if (appWidgetIds.length == 0) return;
-        for (int id : appWidgetIds) {
-            renderCachedOrLoading(context, manager, id);
+        try {
+            if (appWidgetIds.length == 0) return;
+            for (int id : appWidgetIds) {
+                renderCachedOrLoading(context, manager, id);
+            }
+            schedulePeriodic(context);
+        } catch (Exception e) {
+            Log.e(TAG, "onUpdate 渲染/调度失败", e);
         }
-        schedulePeriodic(context);
     }
 
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         if (intent != null && ACTION_REFRESH.equals(intent.getAction())) {
-            AppWidgetManager manager = AppWidgetManager.getInstance(context);
-            int[] ids = manager.getAppWidgetIds(new ComponentName(context, GlowWidgetProvider.class));
-            for (int id : ids) {
-                renderCachedOrLoading(context, manager, id);
+            try {
+                AppWidgetManager manager = AppWidgetManager.getInstance(context);
+                int[] ids = manager.getAppWidgetIds(new ComponentName(context, GlowWidgetProvider.class));
+                for (int id : ids) {
+                    renderCachedOrLoading(context, manager, id);
+                }
+                scheduleImmediate(context);
+            } catch (Exception e) {
+                Log.e(TAG, "手动刷新调度失败", e);
             }
-            scheduleImmediate(context);
         }
     }
 
     /** 配置页保存后调用：先用缓存/加载态占位，再调度后台取数。 */
     public static void refreshWidget(Context context, AppWidgetManager manager, int widgetId, Runnable onDone) {
-        renderCachedOrLoading(context, manager, widgetId);
-        scheduleImmediate(context);
-        if (onDone != null) onDone.run();
+        try {
+            renderCachedOrLoading(context, manager, widgetId);
+            // 延迟 2 秒再启动取数，避免和启动器放置小组件的握手流程抢时间
+            scheduleImmediate(context, 2000L);
+        } catch (Exception e) {
+            Log.e(TAG, "配置页刷新调度失败", e);
+        } finally {
+            if (onDone != null) onDone.run();
+        }
     }
 
     /* ---------- 渲染 ---------- */
@@ -212,29 +225,43 @@ public class GlowWidgetProvider extends AppWidgetProvider {
 
     /** 每 30 分钟一次的周期任务：仅在有网络时执行。 */
     public static void schedulePeriodic(Context context) {
-        JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        JobInfo job = new JobInfo.Builder(JOB_PERIODIC, new ComponentName(context, WidgetUpdateJobService.class))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(PERIODIC_MS)
-                .setPersisted(true)
-                .build();
-        if (scheduler.schedule(job) <= 0) Log.w(TAG, "周期刷新任务调度失败");
+        try {
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            JobInfo job = new JobInfo.Builder(JOB_PERIODIC, new ComponentName(context, WidgetUpdateJobService.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(PERIODIC_MS)
+                    .build();
+            if (scheduler.schedule(job) <= 0) Log.w(TAG, "周期刷新任务调度失败");
+        } catch (Exception e) {
+            Log.e(TAG, "周期刷新任务调度异常", e);
+        }
     }
 
     /** 手动 ⟳ / 保存城市后：调度一次立即可执行的后台刷新。 */
     public static void scheduleImmediate(Context context) {
-        JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        JobInfo job = new JobInfo.Builder(JOB_IMMEDIATE, new ComponentName(context, WidgetUpdateJobService.class))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setOverrideDeadline(0)
-                .setPersisted(true)
-                .build();
-        if (scheduler.schedule(job) <= 0) Log.w(TAG, "立即刷新任务调度失败");
+        scheduleImmediate(context, 0L);
+    }
+
+    private static void scheduleImmediate(Context context, long deadlineMs) {
+        try {
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            JobInfo job = new JobInfo.Builder(JOB_IMMEDIATE, new ComponentName(context, WidgetUpdateJobService.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setOverrideDeadline(deadlineMs)
+                    .build();
+            if (scheduler.schedule(job) <= 0) Log.w(TAG, "立即刷新任务调度失败");
+        } catch (Exception e) {
+            Log.e(TAG, "立即刷新任务调度异常", e);
+        }
     }
 
     public static void cancelScheduledRefresh(Context context) {
-        JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        scheduler.cancel(JOB_PERIODIC);
-        scheduler.cancel(JOB_IMMEDIATE);
+        try {
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            scheduler.cancel(JOB_PERIODIC);
+            scheduler.cancel(JOB_IMMEDIATE);
+        } catch (Exception e) {
+            Log.e(TAG, "取消刷新任务异常", e);
+        }
     }
 }
