@@ -147,12 +147,7 @@ public class LocateActivity extends Activity {
         final double lat = location.getLatitude();
         final double lon = location.getLongitude();
         new Thread(() -> {
-            final String name;
-            try {
-                name = GlowFetcher.reverseGeocode(lat, lon);
-            } catch (Exception e) {
-                name = "当前位置";
-            }
+            final String name = safeReverseGeocode(lat, lon);
             runOnUiThread(() -> {
                 getSharedPreferences(GlowWidgetProvider.PREFS, MODE_PRIVATE).edit()
                         .putString("city", name)
@@ -164,6 +159,15 @@ public class LocateActivity extends Activity {
                 finish();
             });
         }).start();
+    }
+
+    /** 反地理编码并兜底：任何异常都退回「当前位置」。 */
+    private static String safeReverseGeocode(double lat, double lon) {
+        try {
+            return GlowFetcher.reverseGeocode(lat, lon);
+        } catch (Exception e) {
+            return "当前位置";
+        }
     }
 
     @Override
