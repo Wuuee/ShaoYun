@@ -45,6 +45,8 @@ public class WidgetConfigActivity extends Activity {
             prefs.edit()
                     .putString("city", city)
                     .putBoolean("sunrise", modeGroup.getCheckedRadioButtonId() == R.id.cfg_sunrise)
+                    .remove("city_lat")   // 手动选城市时清除定位坐标，回到正向地理编码
+                    .remove("city_lon")
                     .apply();
             Toast.makeText(this, "已保存，正在读取预报…", Toast.LENGTH_SHORT).show();
             GlowWidgetProvider.refreshWidget(this, AppWidgetManager.getInstance(this), widgetId, null);

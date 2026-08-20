@@ -24,7 +24,8 @@ import cn.shaoyun.app.R;
  * 4×2 桌面小组件：展示今明两天的霞光共识评分。
  * 渲染先走缓存/加载态，再起后台线程取数回写；
  * 周期刷新由 AlarmManager（30 分钟）与 glow_widget_info 的 updatePeriodMillis 双保险驱动，
- * 不依赖厂商对 JobScheduler 的后台限制。点击主体打开主 App；点击 ⟳ 立即刷新。
+ * 不依赖厂商对 JobScheduler 的后台限制。点击主体打开主 App；点击 ⟳ 立即刷新；
+ * 点击 📍 进入 LocateActivity 定位，把预测地区切换为当前位置。
  */
 public class GlowWidgetProvider extends AppWidgetProvider {
 
@@ -108,6 +109,22 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /** 定位/配置变更后刷新所有小组件实例（由 Activity 调用，无需 goAsync）。 */
+    public static void refreshAllInstances(Context context) {
+        try {
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            int[] ids = manager.getAppWidgetIds(new ComponentName(context, GlowWidgetProvider.class));
+            if (ids.length == 0) return;
+            for (int id : ids) {
+                renderCachedOrLoading(context, manager, id);
+            }
+            refreshAll(context, manager, ids, null);
+            schedulePeriodic(context);
+        } catch (Exception e) {
+            Log.e(TAG, "刷新全部小组件失败", e);
+        }
+    }
+
     /* ---------- 取数与渲染 ---------- */
 
     /** 为每个小组件起一个后台线程取数并回写；全部完成后调用 onDone（配合 goAsync）。 */
@@ -129,7 +146,12 @@ public class GlowWidgetProvider extends AppWidgetProvider {
         String city = prefs.getString("city", "上海");
         boolean sunrise = prefs.getBoolean("sunrise", false);
         try {
-            GlowFetcher.Report report = GlowFetcher.fetch(city, sunrise);
+            // 定位模式下直接用精确坐标取数，城市名仅用于展示
+            float lat = prefs.getFloat("city_lat", Float.NaN);
+            float lon = prefs.getFloat("city_lon", Float.NaN);
+            GlowFetcher.Report report = (Float.isNaN(lat) || Float.isNaN(lon))
+                    ? GlowFetcher.fetch(city, sunrise)
+                    : GlowFetcher.fetch(lat, lon, city, sunrise);
             renderReport(context, manager, widgetId, report, sunrise);
         } catch (Exception e) {
             Log.e(TAG, "取数失败：" + city, e);
@@ -150,6 +172,9 @@ public class GlowWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         Intent toggle = new Intent(context, GlowWidgetProvider.class).setAction(ACTION_TOGGLE_MODE);
         views.setOnClickPendingIntent(R.id.w_mode, PendingIntent.getBroadcast(context, 3, toggle,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        Intent locate = new Intent(context, LocateActivity.class);
+        views.setOnClickPendingIntent(R.id.w_locate, PendingIntent.getActivity(context, 4, locate,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
     }
 

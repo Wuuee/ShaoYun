@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * 小组件数据层：地理编码 + 双模型取数 + 评分。
+ * 小组件数据层：正向/反向地理编码 + 双模型取数 + 评分。
  * 评分算法与 Web 端 app.js 中的 assessPoint / assessWindow / combineModels 一一对应，
  * 任何权重或阈值调整都必须两端同步（见项目根目录 AGENTS.md）。
  */
@@ -47,7 +47,15 @@ public final class GlowFetcher {
 
     /** 拉取某城市今明两天的共识评分。sunrise=true 看日出，否则看日落。 */
     public static Report fetch(String city, boolean sunrise) throws Exception {
-        double[] latLon = geocode(city);
+        return fetchImpl(city, geocode(city), sunrise);
+    }
+
+    /** 定位模式：直接用精确经纬度取数，跳过正向地理编码；city 仅用于展示。 */
+    public static Report fetch(double lat, double lon, String city, boolean sunrise) throws Exception {
+        return fetchImpl(city, new double[] {lat, lon}, sunrise);
+    }
+
+    private static Report fetchImpl(String city, double[] latLon, boolean sunrise) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
             Future<JSONObject> ecFuture = pool.submit(() -> getJson(modelUrl("ecmwf", latLon)));
@@ -213,11 +221,7 @@ public final class GlowFetcher {
         String url = baseUrl + "?q=" + URLEncoder.encode(mainlandQuery, "UTF-8")
                 + "&format=jsonv2&limit=8&addressdetails=1&accept_language=zh&countrycodes=cn";
         // 限速 ~1050ms，避免触发 Nominatim 使用政策。
-        synchronized (GlowFetcher.class) {
-            long delay = Math.max(0L, 1050L - (System.currentTimeMillis() - lastOsmRequestAt));
-            if (delay > 0) Thread.sleep(delay);
-            lastOsmRequestAt = System.currentTimeMillis();
-        }
+        throttleOsm();
         JSONArray results = getJsonArray(url);
         if (results == null || results.length() == 0) throw new Exception("没有找到这座城市");
         JSONObject cityPlace = null;
@@ -236,6 +240,85 @@ public final class GlowFetcher {
         if (chosen == null) throw new Exception("没有找到这座城市");
         // Nominatim 的 lat/lon 是字符串字段
         return new double[] {Double.parseDouble(chosen.getString("lat")), Double.parseDouble(chosen.getString("lon"))};
+    }
+
+    /** 反向地理编码：经纬度 → 可展示的城市名。镜像地球 → 官方 Nominatim → Photon，全部失败兜底「当前位置」。 */
+    public static String reverseGeocode(double lat, double lon) {
+        Exception last = null;
+        try {
+            return reverseNominatim(lat, lon, "https://api.mirror-earth.com/nominatim/reverse");
+        } catch (Exception e) {
+            last = e;
+        }
+        try {
+            return reverseNominatim(lat, lon, "https://nominatim.openstreetmap.org/reverse");
+        } catch (Exception e) {
+            last = e;
+        }
+        try {
+            return reversePhoton(lat, lon);
+        } catch (Exception e) {
+            last = e;
+        }
+        Log.w(TAG, "反向地理编码全部失败", last);
+        return "当前位置";
+    }
+
+    /** Nominatim 兼容端点反向地理编码：优先取行政区名，其次 display_name 首段。 */
+    private static String reverseNominatim(double lat, double lon, String baseUrl) throws Exception {
+        String url = baseUrl + "?lat=" + lat + "&lon=" + lon
+                + "&format=jsonv2&addressdetails=1&accept_language=zh&zoom=10";
+        throttleOsm();
+        JSONObject root = getJson(url);
+        JSONObject address = root.optJSONObject("address");
+        if (address != null) {
+            // 城市 > 镇 > 县 > 村 > 州/省：优先能被正向地理编码链接住的行政区级别
+            String name = firstNonEmpty(address, "city", "town", "county", "village", "state_district", "state");
+            if (name != null) return name;
+        }
+        String display = root.optString("display_name", "").trim();
+        if (!display.isEmpty()) {
+            String first = display.split(",")[0].trim();
+            if (!first.isEmpty()) return first;
+        }
+        throw new Exception("反向地理编码无结果");
+    }
+
+    /** Photon 反向兜底（OSM 同源数据）。 */
+    private static String reversePhoton(double lat, double lon) throws Exception {
+        String url = "https://photon.komoot.io/reverse?lon=" + lon + "&lat=" + lat + "&limit=1";
+        JSONObject root = getJson(url);
+        JSONArray features = root.optJSONArray("features");
+        if (features == null || features.length() == 0) throw new Exception("Photon 反向地理编码无结果");
+        JSONObject props = features.getJSONObject(0).optJSONObject("properties");
+        if (props != null) {
+            String name = firstNonEmpty(props, "city", "town", "county", "village", "state");
+            if (name != null) return name;
+            String direct = props.optString("name", "").trim();
+            if (!direct.isEmpty()) return direct;
+        }
+        throw new Exception("Photon 反向地理编码无结果");
+    }
+
+    private static String firstNonEmpty(JSONObject object, String... keys) {
+        for (String key : keys) {
+            String value = object.optString(key, "").trim();
+            if (!value.isEmpty()) return value;
+        }
+        return null;
+    }
+
+    /** Nominatim 系端点共享限速（正向与反向共用）：每 ~1050ms 最多一次请求。 */
+    private static void throttleOsm() {
+        synchronized (GlowFetcher.class) {
+            long delay = Math.max(0L, 1050L - (System.currentTimeMillis() - lastOsmRequestAt));
+            if (delay > 0) {
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException ignored) { }
+            }
+            lastOsmRequestAt = System.currentTimeMillis();
+        }
     }
 
     /** Photon 兜底（OSM 同源数据，国内可达）：Nominatim 连不上时用来解析县级城市。 */
