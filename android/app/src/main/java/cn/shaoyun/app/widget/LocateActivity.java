@@ -86,13 +86,7 @@ public class LocateActivity extends Activity {
     private void applyLocation(final double lat, final double lon) {
         setStatus("已获取坐标，正在解析城市…");
         new Thread(() -> {
-            final String name;
-            try {
-                name = GlowFetcher.reverseGeocode(lat, lon);
-            } catch (Exception e) {
-                // reverseGeocode 自带「当前位置」兜底，这里只是防御
-                return;
-            }
+            final String name = safeReverseGeocode(lat, lon);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (fromConfig) {
@@ -114,6 +108,15 @@ public class LocateActivity extends Activity {
                 finish();
             });
         }).start();
+    }
+
+    /** 反地理编码并兜底：任何异常都退回「当前位置」（沿用远端 07f8aa3 的修复语义）。 */
+    private static String safeReverseGeocode(double lat, double lon) {
+        try {
+            return GlowFetcher.reverseGeocode(lat, lon);
+        } catch (Exception e) {
+            return "当前位置";
+        }
     }
 
     private void setStatus(String text) {
