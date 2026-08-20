@@ -215,15 +215,20 @@ function renderLoading() {
 }
 
 /* ---------- 六、取数 ---------- */
+/** Nominatim 系端点共享限速（正向与反向共用）：每 ~1050ms 最多一次请求。 */
+async function throttleOsm() {
+  const delay = Math.max(0, 1050 - (Date.now() - lastOsmRequestAt));
+  if (delay) await pause(delay);
+  lastOsmRequestAt = Date.now();
+}
+
 /** 从 Nominatim 兼容端点解析国内城市（镜像地球优先，官方作后备）。 */
 async function lookupNominatim(query, baseUrl, cacheKey, geoSource) {
   try { const cached = JSON.parse(localStorage.getItem(cacheKey)); if (cached?.name && Number.isFinite(cached.latitude) && Number.isFinite(cached.longitude)) return cached; } catch (_) { /* Storage may be unavailable. */ }
-  const delay = Math.max(0, 1050 - (Date.now() - lastOsmRequestAt));
-  if (delay) await pause(delay);
+  await throttleOsm();
   const mainlandQuery = query.endsWith('市') ? `${query}, 中国` : `${query}市, 中国`;
   const mainlandUrl = new URL(baseUrl);
   mainlandUrl.search = new URLSearchParams({ q: mainlandQuery, format: 'jsonv2', limit: '8', addressdetails: '1', accept_language: 'zh', countrycodes: 'cn' });
-  lastOsmRequestAt = Date.now();
   const response = await fetch(mainlandUrl);
   const results = response.ok ? await response.json() : [];
   const city = results.find(result => ['city', 'town', 'municipality'].includes(result.type) || result.category === 'place') || results.find(result => result.category === 'boundary' && result.type === 'administrative');
@@ -280,48 +285,162 @@ async function lookupCity(query) {
   throw new Error('没有找到这座城市，请尝试使用完整名称');
 }
 
+/** Nominatim 兼容端点反向地理编码：优先取行政区名，其次 display_name 首段（与 GlowFetcher.reverseNominatim 一一对应）。 */
+async function reverseNominatim(latitude, longitude, baseUrl) {
+  await throttleOsm();
+  const url = new URL(baseUrl);
+  url.search = new URLSearchParams({ lat: latitude, lon: longitude, format: 'jsonv2', addressdetails: '1', accept_language: 'zh', zoom: '10' });
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`反向地理编码请求失败（${response.status}）`);
+  const root = await response.json();
+  const address = root.address || {};
+  // 城市 > 镇 > 县 > 村 > 州/省：优先能被正向地理编码链接住的行政区级别
+  const name = address.city || address.town || address.county || address.village || address.state_district || address.state;
+  if (name) return name;
+  const first = String(root.display_name || '').split(',')[0].trim();
+  if (first) return first;
+  throw new Error('反向地理编码无结果');
+}
+
+/** Photon 反向兜底（OSM 同源数据，与 GlowFetcher.reversePhoton 一一对应）。 */
+async function reversePhoton(latitude, longitude) {
+  const url = new URL('https://photon.komoot.io/reverse');
+  url.search = new URLSearchParams({ lon: longitude, lat: latitude, limit: '1' });
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Photon 反向地理编码请求失败（${response.status}）`);
+  const json = await response.json();
+  const properties = json?.features?.[0]?.properties || {};
+  const name = properties.city || properties.town || properties.county || properties.village || properties.state || properties.name;
+  if (name) return name;
+  throw new Error('Photon 反向地理编码无结果');
+}
+
+/** 反向地理编码：经纬度 → 城市名。镜像地球 → 官方 Nominatim → Photon，全部失败兜底「当前位置」（与小组件 GlowFetcher.reverseGeocode 保持同步）。 */
+async function reverseGeocode(latitude, longitude) {
+  const providers = [
+    () => reverseNominatim(latitude, longitude, 'https://api.mirror-earth.com/nominatim/reverse'),
+    () => reverseNominatim(latitude, longitude, 'https://nominatim.openstreetmap.org/reverse'),
+    () => reversePhoton(latitude, longitude),
+  ];
+  for (const provider of providers) {
+    try { const name = await provider(); if (name) return name; } catch (_) { /* 前序失败依次降级 */ }
+  }
+  return '当前位置';
+}
+
 function modelUrl(path, place) {
   const url = new URL(`https://api.open-meteo.com/v1/${path}`);
   url.search = new URLSearchParams({ latitude: place.latitude, longitude: place.longitude, hourly: forecastFields, daily: 'sunrise,sunset', forecast_days: '3', timezone: 'auto' });
   return url;
 }
-async function loadForecast(query = currentCity) {
-  const normalizedQuery = query.trim() || currentCity;
+function beginLoading() {
   renderLoading();
   document.querySelector('#updateStatus').textContent = '正在读取 ECMWF 与 GFS…';
   document.querySelector('#sourceStatus').textContent = '正在连接双模型气象预报与 CAMS 大气成分预报。';
+}
+
+/** 以已解析的地点（含精确经纬度）读取并渲染预报：城市查询与定位共用。 */
+async function loadForecastForPlace(place) {
+  currentCity = place.name;
+  cityInput.value = currentCity;
+  try { localStorage.setItem('shaoyun-last-city', currentCity); } catch (_) { /* 持久化可选 */ }
+  renderSavedCities();
+  document.querySelector('#cityHeading').textContent = currentCity;
+  document.querySelector('#cityInline').textContent = currentCity;
+  document.querySelector('#locationLabel').textContent = currentCity;
+  const airUrl = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
+  airUrl.search = new URLSearchParams({ latitude: place.latitude, longitude: place.longitude, hourly: airFields, forecast_days: '3', timezone: 'auto' });
+  const [ecResponse, gfsResponse, airResponse] = await Promise.all([fetch(modelUrl('ecmwf', place)), fetch(modelUrl('gfs', place)), fetch(airUrl)]);
+  if (!ecResponse.ok || !gfsResponse.ok) throw new Error('双模型气象预报暂不可用');
+  const [ecData, gfsData, airData] = await Promise.all([ecResponse.json(), gfsResponse.json(), airResponse.ok ? airResponse.json() : null]);
+  renderCards(ecData.daily, ecData.hourly, gfsData.hourly, airData?.hourly);
+  const now = new Date();
+  document.querySelector('#updateStatus').textContent = `读取于 ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+  const citySource = place.geoSource === 'Locate' ? '当前位置坐标（反向地理编码）'
+    : place.geoSource === 'GeoNames' ? 'GeoNames 地名库'
+    : '© OpenStreetMap contributors 中国城市中心点';
+  document.querySelector('#sourceStatus').textContent = `数据源：${citySource} · ECMWF IFS + NOAA GFS 逐小时预报 · CAMS 大气成分预报（PM2.5 / AOD）。模型分歧会降低结论置信度。`;
+  showToast(`已更新 ${currentCity} 的双模型${mode === 'sunrise' ? '日出' : '日落'}预报`);
+}
+
+function renderLoadError(error) {
+  grid.innerHTML = `<div class="forecast-message">暂时无法读取真实预报数据。<br>${escapeHtml(error.message)}<br>请检查网络后重试。</div>`;
+  document.querySelector('#updateStatus').textContent = '真实数据读取失败';
+  document.querySelector('#sourceStatus').textContent = '未显示任何演示预测数值；请在网络恢复后重新搜索。';
+  document.querySelector('#metricFoot').textContent = '真实预报数据尚未加载。';
+  showToast(error.message);
+}
+
+async function loadForecast(query = currentCity) {
+  const normalizedQuery = query.trim() || currentCity;
+  beginLoading();
   try {
     const place = await lookupCity(normalizedQuery);
-    currentCity = place.name;
-    cityInput.value = currentCity;
-    try { localStorage.setItem('shaoyun-last-city', currentCity); } catch (_) { /* 持久化可选 */ }
-    renderSavedCities();
-    document.querySelector('#cityHeading').textContent = currentCity;
-    document.querySelector('#cityInline').textContent = currentCity;
-    document.querySelector('#locationLabel').textContent = currentCity;
-    const airUrl = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
-    airUrl.search = new URLSearchParams({ latitude: place.latitude, longitude: place.longitude, hourly: airFields, forecast_days: '3', timezone: 'auto' });
-    const [ecResponse, gfsResponse, airResponse] = await Promise.all([fetch(modelUrl('ecmwf', place)), fetch(modelUrl('gfs', place)), fetch(airUrl)]);
-    if (!ecResponse.ok || !gfsResponse.ok) throw new Error('双模型气象预报暂不可用');
-    const [ecData, gfsData, airData] = await Promise.all([ecResponse.json(), gfsResponse.json(), airResponse.ok ? airResponse.json() : null]);
-    renderCards(ecData.daily, ecData.hourly, gfsData.hourly, airData?.hourly);
-    const now = new Date();
-    document.querySelector('#updateStatus').textContent = `读取于 ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
-    const citySource = place.geoSource === 'OpenStreetMap' ? '© OpenStreetMap contributors 中国城市中心点' : 'GeoNames 地名库';
-    document.querySelector('#sourceStatus').textContent = `数据源：${citySource} · ECMWF IFS + NOAA GFS 逐小时预报 · CAMS 大气成分预报（PM2.5 / AOD）。模型分歧会降低结论置信度。`;
-    showToast(`已更新 ${currentCity} 的双模型${mode === 'sunrise' ? '日出' : '日落'}预报`);
+    await loadForecastForPlace(place);
   } catch (error) {
-    grid.innerHTML = `<div class="forecast-message">暂时无法读取真实预报数据。<br>${escapeHtml(error.message)}<br>请检查网络后重试。</div>`;
-    document.querySelector('#updateStatus').textContent = '真实数据读取失败';
-    document.querySelector('#sourceStatus').textContent = '未显示任何演示预测数值；请在网络恢复后重新搜索。';
-    document.querySelector('#metricFoot').textContent = '真实预报数据尚未加载。';
+    renderLoadError(error);
+  }
+}
+
+/* 定位：App 内优先走注入的原生桥接（file:// 下 navigator.geolocation 不可靠），浏览器回退标准 API。 */
+function getDevicePosition() {
+  return new Promise((resolve, reject) => {
+    if (window.ShaoyunNative && typeof window.ShaoyunNative.locate === 'function') {
+      let settled = false;
+      const timer = setTimeout(() => { if (!settled) { settled = true; reject(new Error('定位超时，请重试')); } }, 20000);
+      window.__shaoyunLocate = result => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          const data = typeof result === 'string' ? JSON.parse(result) : result;
+          if (data && data.ok && Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) resolve({ latitude: data.latitude, longitude: data.longitude });
+          else reject(new Error(data?.message || '定位失败，请检查定位服务是否开启'));
+        } catch (_) { reject(new Error('定位失败，请检查定位服务是否开启')); }
+      };
+      try { window.ShaoyunNative.locate(); } catch (_) { clearTimeout(timer); reject(new Error('定位失败，请重试')); }
+      return;
+    }
+    if (!navigator.geolocation) { reject(new Error('当前浏览器不支持定位')); return; }
+    navigator.geolocation.getCurrentPosition(
+      position => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
+      error => reject(new Error(error.code === 1 ? '未授予定位权限，无法使用当前位置' : error.code === 3 ? '定位超时，请重试' : '定位失败，请检查定位服务是否开启')),
+      { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 }
+    );
+  });
+}
+
+/** 「📍 用当前位置」：取坐标 → 反向地理编码出城市名 → 用精确坐标直接取数，切换预测地区。 */
+async function locateAndLoad() {
+  const button = document.querySelector('#locateButton');
+  const hint = document.querySelector('#locateHint');
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = '正在定位…';
+  if (hint) hint.textContent = '正在获取你的当前位置';
+  try {
+    const { latitude, longitude } = await getDevicePosition();
+    beginLoading();
+    document.querySelector('#forecast').scrollIntoView({ behavior: 'smooth' });
+    const name = await reverseGeocode(latitude, longitude);
+    try {
+      await loadForecastForPlace({ name, latitude, longitude, timezone: 'auto', geoSource: 'Locate' });
+    } catch (error) {
+      renderLoadError(error);
+    }
+  } catch (error) {
     showToast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = '📍 用当前位置';
+    if (hint) hint.textContent = '一键定位，切换到脚下的天空';
   }
 }
 
 /* ---------- 七、事件绑定与启动 ---------- */
 document.querySelector('#cityForm').addEventListener('submit', event => { event.preventDefault(); loadForecast(cityInput.value); document.querySelector('#forecast').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 document.querySelector('#randomCity').addEventListener('click', () => { cityInput.value = cityNames[Math.floor(Math.random() * cityNames.length)]; loadForecast(cityInput.value); document.querySelector('#forecast').scrollIntoView({ behavior: 'smooth' }); });
+document.querySelector('#locateButton').addEventListener('click', locateAndLoad);
 document.querySelectorAll('.mode-tab').forEach(button => button.addEventListener('click', () => {
   mode = button.dataset.mode;
   document.querySelectorAll('.mode-tab').forEach(item => {

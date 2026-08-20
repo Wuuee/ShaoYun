@@ -132,6 +132,16 @@ body{
   border-bottom:2px solid transparent;transition:border-color .15s,transform .15s;
 }
 .hero-search button:hover{border-bottom-color:var(--red);transform:translateX(2px)}
+.hero-locate{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin-top:18px}
+.locate-button{
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+  border:1px solid var(--ink);border-radius:999px;background:var(--ink);color:var(--paper);
+  padding:8px 18px;font:600 12.5px var(--sans);letter-spacing:.08em;
+  transition:opacity .15s,transform .15s,border-color .15s,color .15s;
+}
+.locate-button:hover{transform:translateY(-1px)}
+.locate-button:disabled{cursor:default;opacity:.55;transform:none}
+.locate-hint{font:400 11.5px var(--sans);color:var(--ink-2);letter-spacing:.02em}
 .hero-places{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;margin-top:22px}
 .places-label{font:500 11px var(--mono);letter-spacing:.14em;color:var(--ink-2)}
 .places{display:flex;flex-wrap:wrap;gap:8px}

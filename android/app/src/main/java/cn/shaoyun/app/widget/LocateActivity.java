@@ -2,68 +2,45 @@ package cn.shaoyun.app.widget;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.location.Location;
-import android.location.LocationListener;
-import android.location.LocationManager;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
+import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
-import java.util.List;
-
+import cn.shaoyun.app.DeviceLocator;
 import cn.shaoyun.app.R;
 
 /**
- * 小组件「📍」按钮的定位页：请求定位权限 → 获取当前位置 →
- * 反向地理编码为城市名 → 保存到 glow_widget（city / city_lat / city_lon）→
- * 刷新所有小组件实例后自动关闭。
+ * 「📍」定位页：请求定位权限 → 获取当前位置 → 反向地理编码为城市名 → 应用结果后自动关闭。
+ * 定位与超时兜底逻辑统一在 DeviceLocator（与主界面 WebView 桥接共用）。
  *
- * 定位用 requestLocationUpdates（minSdk 26 下 requestSingleUpdate 不可用），
- * 任一 Provider 首次回调即收工；12 秒超时兜底用最近一次已知位置。
+ * 两种进入方式：
+ * - 小组件本体的 📍：定位结果写入 glow_widget（city / city_lat / city_lon）并刷新所有实例；
+ * - 配置页的「使用当前位置添加」（EXTRA_FROM_CONFIG）：定位结果回传给配置页，
+ *   由配置页统一保存并完成放置，不在本页直接落配置。
  */
 public class LocateActivity extends Activity {
 
+    public static final String EXTRA_FROM_CONFIG = "cn.shaoyun.app.extra.FROM_CONFIG";
+
+    /** 回传给配置页的城市数据键：城市名与经纬度。 */
+    public static final String RESULT_CITY = "city";
+    public static final String RESULT_LAT = "lat";
+    public static final String RESULT_LON = "lon";
+
     private static final int REQ_PERMISSION = 101;
-    private static final long LOCATE_TIMEOUT_MS = 12000L;
 
-    private LocationManager locationManager;
-    private final List<String> activeProviders = new ArrayList<>();
-    private boolean handled = false;
-
-    private final LocationListener listener = new LocationListener() {
-        @Override
-        public void onLocationChanged(Location location) {
-            if (!handled) {
-                handled = true;
-                stopListening();
-                applyLocation(location);
-            }
-        }
-
-        @Override
-        public void onStatusChanged(String provider, int status, Bundle extras) { }
-
-        @Override
-        public void onProviderEnabled(String provider) { }
-
-        @Override
-        public void onProviderDisabled(String provider) { }
-    };
+    private DeviceLocator locator;
+    private boolean fromConfig = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_locate);
-        locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
+        fromConfig = getIntent().getBooleanExtra(EXTRA_FROM_CONFIG, false);
 
-        boolean granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED
-                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED;
-        if (granted) {
+        if (DeviceLocator.hasPermission(this)) {
             startLocate();
         } else {
             requestPermissions(new String[] {
@@ -90,70 +67,43 @@ public class LocateActivity extends Activity {
     }
 
     private void startLocate() {
-        // 超时兜底：拿不到新定位时退回最近一次已知位置
-        new Handler(Looper.getMainLooper()).postDelayed(this::fallbackLastKnown, LOCATE_TIMEOUT_MS);
-        List<String> providers = locationManager.getProviders(true);
-        for (String provider : providers) {
-            if (LocationManager.GPS_PROVIDER.equals(provider)
-                    || LocationManager.NETWORK_PROVIDER.equals(provider)
-                    || LocationManager.PASSIVE_PROVIDER.equals(provider)) {
-                try {
-                    locationManager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper());
-                    activeProviders.add(provider);
-                } catch (SecurityException | IllegalArgumentException ignored) {
-                    // 只授权了粗略定位时 GPS 会抛 SecurityException，跳过即可
-                }
+        if (locator != null) locator.stop();
+        locator = DeviceLocator.start(this, new DeviceLocator.Callback() {
+            @Override
+            public void onLocated(double latitude, double longitude) {
+                applyLocation(latitude, longitude);
             }
-        }
-        if (activeProviders.isEmpty()) fallbackLastKnown();
+
+            @Override
+            public void onFailed(String message) {
+                Toast.makeText(LocateActivity.this, message, Toast.LENGTH_SHORT).show();
+                finish();
+            }
+        });
     }
 
-    /** 超时/无 Provider 时兜底：用各 Provider 最近一次已知位置（无则提示失败）。 */
-    private void fallbackLastKnown() {
-        if (handled) return;
-        handled = true;
-        stopListening();
-        Location best = getBestLastKnown();
-        if (best != null) {
-            applyLocation(best);
-        } else {
-            Toast.makeText(this, "定位失败，请检查定位服务是否开启", Toast.LENGTH_SHORT).show();
-            finish();
-        }
-    }
-
-    private Location getBestLastKnown() {
-        Location best = null;
-        for (String provider : locationManager.getProviders(true)) {
-            try {
-                Location location = locationManager.getLastKnownLocation(provider);
-                if (location != null && (best == null || location.getTime() > best.getTime())) best = location;
-            } catch (SecurityException | IllegalArgumentException ignored) { }
-        }
-        return best;
-    }
-
-    private void stopListening() {
-        for (String provider : activeProviders) {
-            try {
-                locationManager.removeUpdates(listener);
-            } catch (Exception ignored) { }
-        }
-        activeProviders.clear();
-    }
-
-    /** 拿到定位：后台反地理编码 → 保存偏好 → 刷新所有小组件 → 关闭。 */
-    private void applyLocation(Location location) {
-        final double lat = location.getLatitude();
-        final double lon = location.getLongitude();
+    /** 拿到定位：后台反地理编码 → 应用结果（写入偏好或回传配置页）→ 关闭。 */
+    private void applyLocation(final double lat, final double lon) {
+        setStatus("已获取坐标，正在解析城市…");
         new Thread(() -> {
             final String name;
             try {
                 name = GlowFetcher.reverseGeocode(lat, lon);
             } catch (Exception e) {
-                name = "当前位置";
+                // reverseGeocode 自带「当前位置」兜底，这里只是防御
+                return;
             }
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (fromConfig) {
+                    Intent data = new Intent();
+                    data.putExtra(RESULT_CITY, name);
+                    data.putExtra(RESULT_LAT, lat);
+                    data.putExtra(RESULT_LON, lon);
+                    setResult(RESULT_OK, data);
+                    finish();
+                    return;
+                }
                 getSharedPreferences(GlowWidgetProvider.PREFS, MODE_PRIVATE).edit()
                         .putString("city", name)
                         .putFloat("city_lat", (float) lat)
@@ -166,9 +116,17 @@ public class LocateActivity extends Activity {
         }).start();
     }
 
+    private void setStatus(String text) {
+        TextView status = findViewById(R.id.locate_status);
+        if (status != null) status.setText(text);
+    }
+
     @Override
     protected void onDestroy() {
-        stopListening();
+        if (locator != null) {
+            locator.stop();
+            locator = null;
+        }
         super.onDestroy();
     }
 }

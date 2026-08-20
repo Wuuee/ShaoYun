@@ -19,7 +19,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="选择城市与预测时段，小组件每 30 分钟自动刷新。"
+        android:text="选择城市与预测时段；桌面已有小组件时将直接沿用当前设置。"
         android:textColor="@color/widget_muted"
         android:textSize="13sp" />
 
@@ -60,10 +60,18 @@
     </RadioGroup>
 
     <Button
-        android:id="@+id/cfg_save"
+        android:id="@+id/cfg_locate"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="28dp"
+        android:text="📍 使用当前位置添加"
+        android:textSize="15sp" />
+
+    <Button
+        android:id="@+id/cfg_save"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
         android:text="添加小组件"
         android:textSize="15sp" />
 </LinearLayout>
