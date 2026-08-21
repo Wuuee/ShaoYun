@@ -13,8 +13,10 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 ## app.js domain logic (the non-obvious part)
 
 - `assessPoint` scores one hour from cloud cover (mid clouds weighted 0.7 vs high 0.3, optimum ~46% effective; low cloud penalized above 40%, clear sky and pure-cirrus penalized), visibility, precipitation probability + actual precipitation, humidity, and air (AOD or PM2.5). It **hard-caps the score at 42** when the hour actually has rain/fog/thunder (`blockingWeathercode` or rain > 0.2 mm) to prevent false positives.
-- `assessWindow` combines the target event hour ± 1h with weights `[.25, .5, .25]` (event hour dominant; falls back to equal weights near array edges).
+- `assessWindow` combines the target event hour ± 1h with weights `[.25, .5, .25]` (event hour dominant; falls back to equal weights near array edges). If the event hour is missing from the hourly arrays it returns `null` (Web) / `NaN` → `score = -1`（Android，UI 显示「—」）— both ends render a「数据缺失」card instead of silently scoring the wrong hour.
 - `combineModels` blends ECMWF + GFS; it **deliberately decays the score as the two models disagree** (`agreement`). The commented rationale in `combineModels` is intentional — don't remove the penalty.
+- **双端精度规则**：评分链路中间量一律不取整（JS 用 `clampRaw`、Java 用 `clamp`），只有最终展示与阈值判断才取整；Java 端衰减公式与 verdict 阈值用未取整的 `agreementExact`。两端一致性由 `tests/score-check.mjs`（Node）与 `tests/ScoreCheck.java` 锁定——改任何权重/阈值/取整行为必须两端同步并更新期望值。
+- 双端测试运行：`node tests/score-check.mjs`；Java 端编译运行命令见 `.github/workflows/android.yml` 的 `consistency-tests` job（需 org.json jar + `tests/AndroidStubs` 的 `android.util.Log` stub）。
 - `mode` (`'sunset'` default / `'sunrise'`) selects which daily event (`daily.sunrise`/`daily.sunset`) drives the cards.
 - `index` 0–2 = 今天/明天/后天; only first 3 days are rendered.
 
@@ -33,7 +35,7 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 - 小组件缓存：最近一次成功结果写入 SharedPreferences `glow_widget` 的 `cache_*` 键；取数失败或开机初期先展示缓存，避免空白。
 - 无第三方依赖（org.json + HttpURLConnection + WebView 纯框架），minSdk 26，compileSdk 34，AGP 8.5.2 + Gradle 8.7 + JDK 17。
 - 小组件地理编码：中文输入走镜像地球（`lookupMirrorGeo`）→ 官方 Nominatim（`lookupMainlandCity`）→ Photon（`lookupPhoton`）→ open-meteo，与 Web 端 chain 一致，共享 ~1050ms 限速；英文输入直接走 open-meteo。地理编码本身不做缓存。
-- 构建：`.github/workflows/android.yml`（GitHub Actions 产 debug APK artifact）；本地需 Android Studio/SDK。
+- 构建：`.github/workflows/android.yml`（推送 main/master 或手动触发，产 debug APK artifact `shaoyun-debug-apk`）；本地需 Android Studio/SDK，命令为在 `android/` 下执行 `gradle assembleDebug`。
 
 ## Runtime data & APIs
 
@@ -44,3 +46,8 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 - 镜像地球为第三方免费服务（无 SLA），因此保留完整回退链，前序失败依次降级。
 - localStorage keys: `shaoyun-saved-cities` (saved places, max 6), `shaoyun-city-v1:<query>` (geocode cache), and `shaoyun-last-city` (last queried city; used as the reload default via `getLastCity()`).
 - `forecastFields`/`airFields` consts list the hourly fields fetched; the scoring functions read them by name — keep in sync if changed.
+
+## Notes
+
+- 2026-08-21：loadForecast 加请求序号防并发覆盖；事件小时缺失双端统一为「数据缺失」展示；评分中间量不取整（clampRaw / agreementExact）消除 ±1 漂移；新增 tests/ 双端一致性测试与 CI job（consistency-tests）。
+- `.shaoyun_batch1.json`/`.shaoyun_files.json` 是历史仓库快照（非运行时文件）；`.reasonix/`、`reasonix.toml` 为本地工具配置，均未纳入版本控制意图。

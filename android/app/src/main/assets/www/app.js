@@ -18,10 +18,14 @@ const forecastFields = 'cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_
 const airFields = 'pm2_5,aerosol_optical_depth';
 let mode = 'sunset';
 let currentCity = '上海';
+let loadSeq = 0;
 let lastOsmRequestAt = 0;
 function getLastCity() { try { return localStorage.getItem('shaoyun-last-city') || '上海'; } catch (_) { return '上海'; } }
 
-function clamp(number, minimum = 0, maximum = 100) { return Math.max(minimum, Math.min(maximum, Math.round(number))); }
+// clampRaw：仅夹取范围、不取整，用于评分链路中间量（与 Java 端 GlowFetcher.clamp 一致，保证双端同分）；
+// clamp：在 clampRaw 基础上四舍五入，仅用于最终展示与阈值判断。
+function clampRaw(number, minimum = 0, maximum = 100) { return Math.max(minimum, Math.min(maximum, number)); }
+function clamp(number, minimum = 0, maximum = 100) { return Math.round(clampRaw(number, minimum, maximum)); }
 function average(values, fallback = 0) { const valid = values.filter(value => Number.isFinite(value)); return valid.length ? valid.reduce((sum, value) => sum + value, 0) / valid.length : fallback; }
 function dayLabel(index) { return ['今天', '明天', '后天'][index] || ''; }
 function weekdayText(dateText) { const date = new Date(`${dateText.slice(0, 10)}T00:00:00`); return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][date.getDay()]; }
@@ -99,18 +103,21 @@ function assessPoint(weather, air, index) {
   const aod = Number.isFinite(aodValue) ? aodValue : null;
   // 中云（2-6km）最擅长承接霞光，权重高于高云；纯高云（薄卷云）单独出现时霞光偏淡。
   const effectiveCloud = mid * .7 + high * .3;
-  const cloudScore = clamp(100 - Math.abs(effectiveCloud - 46) * 1.15 - Math.max(0, low - 40) * 1.35 - (cloud < 20 ? 25 : 0) - (high >= 95 && mid < 35 ? 14 : 0));
-  const clarityScore = clamp((visibility / 14000) * 100);
-  const precipitationScore = clamp(100 - precipitation * 1.1 - rain * 30);
-  const humidityScore = clamp(100 - Math.abs(humidity - 60) * .85);
-  const airScore = aod === null ? clamp(100 - pm25 * 1.15) : clamp(100 - aod * 115 - Math.max(0, pm25 - 12) * .45);
-  let score = clamp(cloudScore * .40 + clarityScore * .18 + precipitationScore * .16 + humidityScore * .10 + airScore * .16);
+  const cloudScore = clampRaw(100 - Math.abs(effectiveCloud - 46) * 1.15 - Math.max(0, low - 40) * 1.35 - (cloud < 20 ? 25 : 0) - (high >= 95 && mid < 35 ? 14 : 0));
+  const clarityScore = clampRaw((visibility / 14000) * 100);
+  const precipitationScore = clampRaw(100 - precipitation * 1.1 - rain * 30);
+  const humidityScore = clampRaw(100 - Math.abs(humidity - 60) * .85);
+  const airScore = aod === null ? clampRaw(100 - pm25 * 1.15) : clampRaw(100 - aod * 115 - Math.max(0, pm25 - 12) * .45);
+  let score = clampRaw(cloudScore * .40 + clarityScore * .18 + precipitationScore * .16 + humidityScore * .10 + airScore * .16);
   // 实际在降水/雾/雷暴的时段，云形再好也不成立：硬性封顶，避免误报。
   if (rain > 0.2 || blockingWeathercode(weathercode)) score = Math.min(score, 42);
   return { score, cloud, low, mid, high, humidity, visibility, precipitation, pm25, aod, airScore, weathercode };
 }
 function assessWindow(weather, air, eventTime) {
   const indices = windowIndices(weather.time, eventTime);
+  // 与 Android 端 GlowFetcher.windowScore 语义一致：事件小时在逐小时数组中找不到时返回 null，
+  // 由上层渲染「数据缺失」卡片，而不是拿错误时段的数据静默评分。
+  if (indices.length === 0 || !indices.includes(eventHourIndex(weather.time, eventTime))) return null;
   const weights = indices.length === 3 ? [.25, .5, .25] : Array.from({ length: indices.length }, () => 1 / indices.length);
   const samples = indices.map((index, i) => ({ weight: weights[i], point: assessPoint(weather, air, index) }));
   const totalWeight = samples.reduce((sum, sample) => sum + sample.weight, 0);
@@ -121,11 +128,11 @@ function assessWindow(weather, air, eventTime) {
 }
 function combineModels(ec, gfs) {
   const disagreement = Math.abs(ec.score - gfs.score);
-  const agreement = clamp(100 - disagreement * 1.65);
+  const agreement = clampRaw(100 - disagreement * 1.65);
   const rawScore = average([ec.score, gfs.score]);
   // A strong signal from only one model is not a strong recommendation. The consensus score
   // deliberately decays as model disagreement grows.
-  const score = clamp(rawScore * (.55 + agreement / 222));
+  const score = clampRaw(rawScore * (.55 + agreement / 222));
   const fields = ['cloud', 'low', 'mid', 'high', 'humidity', 'visibility', 'precipitation', 'pm25', 'airScore'];
   const mean = Object.fromEntries(fields.map(field => [field, average([ec[field], gfs[field]])]));
   const aod = average([ec.aod, gfs.aod], null);
@@ -159,16 +166,26 @@ function renderCards(daily, ecWeather, gfsWeather, air) {
   const results = times.slice(0, 3).map((time, index) => {
     const ec = assessWindow(ecWeather, air, time);
     const gfs = assessWindow(gfsWeather, air, time);
-    return { time, index, result: combineModels(ec, gfs) };
+    // 任一模型的事件小时缺失（assessWindow 返回 null）即整卡按「数据缺失」处理，不静默评分
+    return { time, index, result: (ec && gfs) ? combineModels(ec, gfs) : null };
   });
   grid.innerHTML = results.map(({ time, index, result }) => {
+    if (!result) {
+      return `<article class="f-cell reveal score-low" style="animation-delay:${index * 90}ms">
+        <p class="f-day">${dayLabel(index)}<span>${shortDate(time)} · ${weekdayText(time)}</span></p>
+        <p class="f-score">—<small>/100</small></p>
+        <h3 class="f-verdict">数据缺失<b>无法研判</b></h3>
+        <p class="f-desc">该日${isSunrise ? '日出' : '日落'}时段的逐小时预报数据不完整，无法评分。</p>
+        <span class="f-time">${isSunrise ? '日出' : '日落'} ${time.slice(11, 16)}</span>
+      </article>`;
+    }
     const [title, label] = scoreText(result);
     return `<article class="f-cell reveal ${scoreBand(result)}" style="animation-delay:${index * 90}ms">
       <p class="f-day">${dayLabel(index)}<span>${shortDate(time)} · ${weekdayText(time)}</span></p>
-      <p class="f-score">${result.score}<small>/100</small></p>
+      <p class="f-score">${Math.round(result.score)}<small>/100</small></p>
       <h3 class="f-verdict">${title}<b>${label}</b></h3>
       <p class="f-desc">${description(result, isSunrise)}</p>
-      <p class="f-meta">EC ${result.ecScore} · GFS ${result.gfsScore} · 一致度 ${result.agreement}%</p>
+      <p class="f-meta">EC ${result.ecScore} · GFS ${result.gfsScore} · 一致度 ${Math.round(result.agreement)}%</p>
       <span class="f-time">${isSunrise ? '日出' : '日落'} ${time.slice(11, 16)}</span>
     </article>`;
   }).join('');
@@ -177,6 +194,22 @@ function renderCards(daily, ecWeather, gfsWeather, air) {
 }
 
 function renderDetail(item, isSunrise) {
+  // 今日卡片数据缺失或当日无事件时刻时，研判区展示空态而不是抛错中断
+  if (!item || !item.result) {
+    document.querySelector('#sceneTime').textContent = '--:--';
+    document.querySelector('#sceneLabel').textContent = isSunrise ? '日出' : '日落';
+    document.querySelector('#adviceLabel').textContent = isSunrise ? '清晨建议' : '傍晚建议';
+    document.querySelector('#periodHeading').textContent = isSunrise ? '清晨' : '黄昏';
+    document.querySelector('#windowStart').textContent = '--:--';
+    document.querySelector('#windowEnd').textContent = '--:--';
+    document.querySelector('#phaseOne').textContent = isSunrise ? '天光初现' : '开始上色';
+    document.querySelector('#phaseThree').textContent = isSunrise ? '晨光' : '余晖';
+    document.querySelector('#recommendationTitle').textContent = '今日预报数据不完整。';
+    document.querySelector('#recommendationText').textContent = '该日事件时段的逐小时数据缺失，请刷新重试或改看其他日期。';
+    metrics.innerHTML = '';
+    document.querySelector('#metricFoot').textContent = '真实预报数据尚未加载。';
+    return;
+  }
   const { time, result } = item;
   document.querySelector('#sceneTime').textContent = time.slice(11, 16);
   document.querySelector('#sceneLabel').textContent = isSunrise ? '日出' : '日落';
@@ -198,15 +231,15 @@ function renderDetail(item, isSunrise) {
     document.querySelector('#recommendationText').textContent = description(result, isSunrise);
   }
   const metricData = [
-    ['模型一致度', result.agreement],
+    ['模型一致度', Math.round(result.agreement)],
     ['中高云量', clamp((result.mid + result.high) / 2)],
-    ['低云遮挡', result.low],
+    ['低云遮挡', clamp(result.low)],
     ['空气通透度', clamp((result.visibility / 12000) * 100)],
-    ['降水概率', result.precipitation],
+    ['降水概率', clamp(result.precipitation)],
   ];
   metrics.innerHTML = metricData.map(([name, value]) => `<div class="metric-row"><span>${name}</span><div class="bar"><i style="width:${value}%"></i></div><strong>${value}%</strong></div>`).join('');
   const airText = result.aod === null ? `PM2.5 ${result.pm25.toFixed(0)} μg/m³` : `AOD ${result.aod.toFixed(2)} · PM2.5 ${result.pm25.toFixed(0)} μg/m³`;
-  document.querySelector('#metricFoot').textContent = `窗口均值：EC ${result.ecScore} · GFS ${result.gfsScore} · 一致度 ${result.agreement}% · 能见度 ${(result.visibility / 1000).toFixed(1)} km · ${airText}`;
+  document.querySelector('#metricFoot').textContent = `窗口均值：EC ${result.ecScore} · GFS ${result.gfsScore} · 一致度 ${Math.round(result.agreement)}% · 能见度 ${(result.visibility / 1000).toFixed(1)} km · ${airText}`;
 }
 
 function renderLoading() {
@@ -333,6 +366,8 @@ function modelUrl(path, place) {
   url.search = new URLSearchParams({ latitude: place.latitude, longitude: place.longitude, hourly: forecastFields, daily: 'sunrise,sunset', forecast_days: '3', timezone: 'auto' });
   return url;
 }
+// 并发防护：每次开始加载递增 loadSeq；各回写点用 stale()/seq 比对自检，
+// 避免快速切换城市/模式时慢响应后到覆盖快响应先到、城市名与数据错位。
 function beginLoading() {
   renderLoading();
   document.querySelector('#updateStatus').textContent = '正在读取 ECMWF 与 GFS…';
@@ -341,6 +376,8 @@ function beginLoading() {
 
 /** 以已解析的地点（含精确经纬度）读取并渲染预报：城市查询与定位共用。 */
 async function loadForecastForPlace(place) {
+  const seq = ++loadSeq;
+  const stale = () => seq !== loadSeq;
   currentCity = place.name;
   cityInput.value = currentCity;
   try { localStorage.setItem('shaoyun-last-city', currentCity); } catch (_) { /* 持久化可选 */ }
@@ -353,8 +390,11 @@ async function loadForecastForPlace(place) {
   const [ecResponse, gfsResponse, airResponse] = await Promise.all([fetch(modelUrl('ecmwf', place)), fetch(modelUrl('gfs', place)), fetch(airUrl)]);
   if (!ecResponse.ok || !gfsResponse.ok) throw new Error('双模型气象预报暂不可用');
   const [ecData, gfsData, airData] = await Promise.all([ecResponse.json(), gfsResponse.json(), airResponse.ok ? airResponse.json() : null]);
+  if (stale()) return;
   renderCards(ecData.daily, ecData.hourly, gfsData.hourly, airData?.hourly);
+  if (stale()) return;
   const now = new Date();
+  if (stale()) return;
   document.querySelector('#updateStatus').textContent = `读取于 ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
   const citySource = place.geoSource === 'Locate' ? '当前位置坐标（反向地理编码）'
     : place.geoSource === 'GeoNames' ? 'GeoNames 地名库'
@@ -376,8 +416,10 @@ async function loadForecast(query = currentCity) {
   beginLoading();
   try {
     const place = await lookupCity(normalizedQuery);
+    if (stale()) return;
     await loadForecastForPlace(place);
   } catch (error) {
+    if (stale()) return;
     renderLoadError(error);
   }
 }

@@ -291,15 +291,17 @@ public class GlowWidgetProvider extends AppWidgetProvider {
     private static void fillDay(RemoteViews views, int dayId, int scoreId, int verdictId,
                                 String dayLabel, String eventLabel, GlowFetcher.DayResult day) {
         views.setTextViewText(dayId, dayLabel + " · " + eventLabel + " " + day.time);
-        views.setTextViewText(scoreId, String.valueOf(day.score));
-        views.setTextColor(scoreId, scoreColor(day.score, day.agreement));
+        // score=-1 表示事件小时数据缺失（与 Web 端「数据缺失」卡片语义一致）：显示 —，不参与分档配色
+        boolean missing = day.score < 0;
+        views.setTextViewText(scoreId, missing ? "—" : String.valueOf(day.score));
+        views.setTextColor(scoreId, missing ? COLOR_LOW : scoreColor(day.score, day.agreement));
         views.setTextViewText(verdictId, day.verdict);
     }
 
-    private static int scoreColor(int score, int agreement) {
-        if (agreement < 55) return COLOR_LOW;
-        if (score >= 70 && agreement >= 75) return COLOR_HIGH;
-        if (score >= 55 && agreement >= 65) return COLOR_MID;
+    private static int scoreColor(int score, double agreementExact) {
+        if (agreementExact < 55) return COLOR_LOW;
+        if (score >= 70 && agreementExact >= 75) return COLOR_HIGH;
+        if (score >= 55 && agreementExact >= 65) return COLOR_MID;
         return COLOR_LOW;
     }
 

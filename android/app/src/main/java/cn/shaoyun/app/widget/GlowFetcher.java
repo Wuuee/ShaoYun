@@ -33,6 +33,8 @@ public final class GlowFetcher {
     public static final class DayResult {
         public int score;
         public int agreement;
+        /** 未取整的一致度：阈值判断（55/65/75）与衰减公式都用精确值，与 Web 端浮点行为一致。 */
+        public double agreementExact;
         public String time = "--:--";
         public String verdict = "";
     }
@@ -89,20 +91,31 @@ public final class GlowFetcher {
     /* ---------- 评分（对应 app.js 第四部分） ---------- */
 
     private static void fill(DayResult out, JSONObject ecH, JSONObject gfsH, JSONObject airH, String eventTime) {
+        // 事件小时在逐小时数组中缺失时返回 NaN：与 Web 端 assessWindow 返回 null 的语义一致，
+        // 由上层展示「数据缺失」，而不是拿错误时段的数据静默评分。
         double ecScore = windowScore(ecH, airH, eventTime);
         double gfsScore = windowScore(gfsH, airH, eventTime);
-        // 与 combineModels 一致：模型分歧越大，共识分衰减越多
+        if (Double.isNaN(ecScore) || Double.isNaN(gfsScore)) {
+            out.score = -1;
+            out.agreement = -1;
+            out.agreementExact = Double.NaN;
+            out.verdict = "数据缺失 · 无法研判";
+            return;
+        }
         int agreement = clampInt(100 - Math.abs(ecScore - gfsScore) * 1.65);
+        // 与 combineModels 一致：衰减公式与阈值判断使用未取整的精确一致度，与 Web 端浮点行为一致
+        double agreementExact = clamp(100 - Math.abs(ecScore - gfsScore) * 1.65);
         double raw = (ecScore + gfsScore) / 2;
-        out.score = clampInt(raw * (0.55 + agreement / 222.0));
+        out.score = clampInt(raw * (0.55 + agreementExact / 222.0));
         out.agreement = agreement;
+        out.agreementExact = agreementExact;
         out.time = eventTime.substring(11, 16);
-        out.verdict = verdict(out.score, agreement);
+        out.verdict = verdict(out.score, agreementExact);
     }
 
     private static double windowScore(JSONObject weather, JSONObject air, String eventTime) {
         JSONArray times = weather.optJSONArray("time");
-        if (times == null) return 0;
+        if (times == null) return Double.NaN;
         String hourKey = eventTime.substring(0, 13) + ":00";
         int center = -1;
         for (int i = 0; i < times.length(); i++) {
@@ -116,7 +129,8 @@ public final class GlowFetcher {
                 if (t.startsWith(day) && t.length() >= 13 && t.substring(11, 13).equals(hh)) { center = i; break; }
             }
         }
-        if (center < 0) return 0;
+        // 与 Web 端 assessWindow 语义一致：事件小时找不到时返回 NaN（数据缺失），不再返回 0 分
+        if (center < 0) return Double.NaN;
 
         int from = Math.max(0, center - 1);
         int to = Math.min(times.length() - 1, center + 1);
@@ -168,10 +182,11 @@ public final class GlowFetcher {
                 || (code >= 80 && code <= 82) || (code >= 85 && code <= 86) || (code >= 95 && code <= 99);
     }
 
-    private static String verdict(int score, int agreement) {
-        if (agreement < 55) return "模型分歧 · 请看实况";
-        if (score >= 70 && agreement >= 75) return "共识偏好 · 值得留意";
-        if (score >= 55 && agreement >= 65) return "有些机会 · 可留意";
+    /** 与 Web 端 scoreText 一致：阈值判断使用未取整的精确一致度。 */
+    private static String verdict(int score, double agreementExact) {
+        if (agreementExact < 55) return "模型分歧 · 请看实况";
+        if (score >= 70 && agreementExact >= 75) return "共识偏好 · 值得留意";
+        if (score >= 55 && agreementExact >= 65) return "有些机会 · 可留意";
         return "信号一般 · 不作推荐";
     }
 
