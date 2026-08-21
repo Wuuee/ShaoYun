@@ -32,14 +32,13 @@ jobs:
 
       - name: Java 端评分测试（tests/ScoreCheck.java）
         run: |
-          mkdir -p build-tests/classes build-tests/libs
-          curl -fsSL -o build-tests/libs/json.jar https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
-          javac -encoding UTF-8 -cp build-tests/libs/json.jar \
+          # org.json jar 已 vendor 进 tests/libs（Maven Central 对 Actions runner IP 返回 403，改为零网络依赖）
+          javac -encoding UTF-8 -cp tests/libs/json-20240303.jar \
             tests/AndroidStubs/android/util/Log.java \
             tests/ScoreCheck.java \
             android/app/src/main/java/cn/shaoyun/app/widget/GlowFetcher.java \
             -d build-tests/classes
-          java -cp build-tests/classes:build-tests/libs/json.jar tests.ScoreCheck
+          java -cp build-tests/classes:tests/libs/json-20240303.jar tests.ScoreCheck
 
   build:
     runs-on: ubuntu-latest

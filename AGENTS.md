@@ -16,7 +16,7 @@ All UI text and code comments are Simplified Chinese. Keep new strings/comments 
 - `assessWindow` combines the target event hour ± 1h with weights `[.25, .5, .25]` (event hour dominant; falls back to equal weights near array edges). If the event hour is missing from the hourly arrays it returns `null` (Web) / `NaN` → `score = -1`（Android，UI 显示「—」）— both ends render a「数据缺失」card instead of silently scoring the wrong hour.
 - `combineModels` blends ECMWF + GFS; it **deliberately decays the score as the two models disagree** (`agreement`). The commented rationale in `combineModels` is intentional — don't remove the penalty.
 - **双端精度规则**：评分链路中间量一律不取整（JS 用 `clampRaw`、Java 用 `clamp`），只有最终展示与阈值判断才取整；Java 端衰减公式与 verdict 阈值用未取整的 `agreementExact`。两端一致性由 `tests/score-check.mjs`（Node）与 `tests/ScoreCheck.java` 锁定——改任何权重/阈值/取整行为必须两端同步并更新期望值。
-- 双端测试运行：`node tests/score-check.mjs`；Java 端编译运行命令见 `.github/workflows/android.yml` 的 `consistency-tests` job（需 org.json jar + `tests/AndroidStubs` 的 `android.util.Log` stub）。
+- 双端测试运行：`node tests/score-check.mjs`；Java 端编译运行命令见 `.github/workflows/android.yml` 的 `consistency-tests` job（依赖 vendor 进 `tests/libs/json-20240303.jar` 的 org.json + `tests/AndroidStubs` 的 `android.util.Log` stub，零网络下载——Maven Central 对 Actions runner IP 会 403）。
 - `mode` (`'sunset'` default / `'sunrise'`) selects which daily event (`daily.sunrise`/`daily.sunset`) drives the cards.
 - `index` 0–2 = 今天/明天/后天; only first 3 days are rendered.
 
