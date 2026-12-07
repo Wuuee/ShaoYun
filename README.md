@@ -48,4 +48,4 @@ python -m http.server
 
 ## 许可证
 
-未指定。
+本项目采用 GNU 通用公共许可证第三版（GNU GPL v3）。完整许可证文本见 [LICENSE](LICENSE)。
